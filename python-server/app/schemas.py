@@ -371,6 +371,15 @@ class SegmentOptions(BaseModel):
                                description="Weight on the thickness difference between two regions.")
     w_concavity: float = Field(default=1.0, ge=0.0, le=10.0,
                                description="Weight on the crease angle along their shared boundary.")
+    shell_bridge: float = Field(default=2.0, ge=0.0, le=4.0,
+                                description="How expensive it is to join two loose shells, as a crease angle cost "
+                                            "(2 = a fully folded concave crease). Small shells (eyes, bolts) still "
+                                            "join their neighbour early; large ones stay separate parts. 0 joins "
+                                            "shells only at the very top of the hierarchy (the old behaviour).")
+    min_part: float = Field(default=0.01, ge=0.0, le=0.1,
+                            description="Regions smaller than this share of the surface are specks: they join "
+                                        "a neighbour before any two real parts merge, so every Parts level is a "
+                                        "real part. 0 lets small creased bumps survive as parts.")
     precise: bool = Field(default=True,
                           description="Cast the thickness rays against the full-resolution mesh rather than the "
                                       "proxy. Slower without embreex installed, and the only way thin details "

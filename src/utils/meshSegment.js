@@ -169,6 +169,20 @@ export function computeSegmentLabels(segmentation, k, overrides = null) {
   return { labels, base, count, visibleCount: countVisible(labels, count) }
 }
 
+/**
+ * The same result as computeSegmentLabels, but on a base whose boundaries were
+ * refined on the full mesh (utils/segmentRefine.js). Refinement keeps the
+ * numbering, so `count` carries over and the brush overrides still resolve:
+ * a paint reference names a FACE, whose refined label is looked up here.
+ * `refinedBase` is copied because the brush mutates the returned arrays
+ * mid-stroke and the caller caches the refined array.
+ */
+export function withRefinedSegmentBase(computed, refinedBase, overrides = null) {
+  const base = refinedBase.slice()
+  const labels = applyPaintRef(base, overrides?.paintRef)
+  return { labels, base, count: computed.count, visibleCount: countVisible(labels, computed.count) }
+}
+
 function countVisible(labels, count) {
   const seen = new Uint8Array(count)
   let visible = 0

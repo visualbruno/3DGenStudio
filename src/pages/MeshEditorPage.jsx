@@ -228,8 +228,10 @@ import {
   resetSegmentMerges,
   resetSegmentSplits,
   undoBrushStroke,
+  withRefinedSegmentBase,
   writeSegmentColors
 } from '../utils/meshSegment'
+import { buildSegmentSurface, defaultRefineRings, hashSegmentLabels, refineSegmentBoundaries } from '../utils/segmentRefine'
 import { exportObject3D, loadObject3DFromUrl, measureUvHealth, uvsAreBroken, measureBakeOverlap, bakeSourceIsMisaligned, BAKE_COVERAGE_COMPLETE } from '../utils/meshExport'
 import { extractRigFromObject, buildRiggedObject, geometryHasSkin, translateRig, transformRig, rigidTransformRig, setRigAnimations } from '../utils/meshRig'
 import {
@@ -881,6 +883,12 @@ export default function MeshEditorPage() {
   const [segmentProgress, setSegmentProgress] = useState(null)
   const [segmentation, setSegmentation] = useState(null)
   const [segmentParts, setSegmentParts] = useState(8)
+  // Move part boundaries off the analysis proxy's staircase onto the cheapest
+  // nearby path on the real mesh (utils/segmentRefine.js). Runs after the Parts
+  // slider settles, so dragging stays instant.
+  const [segmentRefineBoundaries, setSegmentRefineBoundaries] = useState(true)
+  const [segmentRefined, setSegmentRefined] = useState(null)   // { key, base }
+  const segmentRefineCacheRef = useRef(new Map())
   const [segmentMinPartFaces, setSegmentMinPartFaces] = useState(4)
   const [segmentExporting, setSegmentExporting] = useState(false)
   // Which look the exported parts get: the mesh's own atlas, or the preview
@@ -9241,10 +9249,64 @@ export default function MeshEditorPage() {
     setSegmentOptions(prev => ({ ...prev, [key]: value }))
   }, [])
 
-  const segmentLabels = useMemo(
+  // The proxy-resolution labels: a union-find replay, cheap enough for every
+  // slider step. The refined labels below replace them once ready.
+  const segmentRawLabels = useMemo(
     () => (segmentation ? computeSegmentLabels(segmentation, segmentParts, segmentOverrides) : null),
     [segmentation, segmentParts, segmentOverrides]
   )
+  // Content key of the unpainted base: a brush stroke changes the overrides but
+  // not the base, and must neither re-run the refinement nor flash the old
+  // staircase back for a frame while the effect catches up.
+  const segmentRawKey = useMemo(
+    () => (segmentRawLabels ? hashSegmentLabels(segmentRawLabels.base) : null),
+    [segmentRawLabels]
+  )
+
+  // Face adjacency with crease-aware edge costs, built once per analysis
+  // (~0.6s at 500k faces).
+  const segmentSurface = useMemo(() => {
+    if (!segmentation || !geometry || !segmentRefineBoundaries) return null
+    const position = geometry.attributes?.position
+    if (!position) return null
+    const index = geometry.index
+      ? geometry.index.array
+      : Uint32Array.from({ length: position.count }, (_, i) => i)
+    if (Math.floor(index.length / 3) !== segmentation.faceCount) return null
+    return buildSegmentSurface(position.array, index, { convexEta: segmentOptions.convex_eta ?? 0.12 })
+    // segmentOptions is read for the crease bias of the analysis that produced
+    // `segmentation`; changing it later needs a new Analyze anyway.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segmentation, geometry, segmentRefineBoundaries])
+
+  useEffect(() => {
+    segmentRefineCacheRef.current = new Map()
+  }, [segmentSurface])
+
+  useEffect(() => {
+    if (!segmentSurface || !segmentRawLabels || !segmentRawKey) return undefined
+    const cache = segmentRefineCacheRef.current
+    const cached = cache.get(segmentRawKey)
+    const timer = setTimeout(() => {
+      let base = cached
+      if (!base) {
+        base = refineSegmentBoundaries(segmentSurface, segmentRawLabels.base, {
+          rings: defaultRefineRings(segmentation.faceCount, segmentation.proxyFaceCount),
+        })
+        cache.set(segmentRawKey, base)
+        if (cache.size > 12) cache.delete(cache.keys().next().value)
+      }
+      setSegmentRefined({ key: segmentRawKey, base })
+    }, cached ? 0 : 200)
+    return () => clearTimeout(timer)
+  }, [segmentSurface, segmentRawLabels, segmentRawKey, segmentation])
+
+  const segmentLabels = useMemo(() => {
+    if (!segmentRawLabels) return null
+    if (!segmentSurface || !segmentRefined || segmentRefined.key !== segmentRawKey) return segmentRawLabels
+    return withRefinedSegmentBase(segmentRawLabels, segmentRefined.base, segmentOverrides)
+  }, [segmentRawLabels, segmentRawKey, segmentSurface, segmentRefined, segmentOverrides])
+  const segmentRefining = !!(segmentSurface && segmentRawKey && segmentRefined?.key !== segmentRawKey)
 
   const segmentPalette = useMemo(
     () => (segmentLabels ? segmentPaletteFor(segmentLabels.labels, segmentLabels.count) : null),
@@ -11950,6 +12012,9 @@ export default function MeshEditorPage() {
                       analysis: segmentation,
                       parts: segmentParts, onPartsChange: setSegmentParts,
                       partCount: segmentLabels?.visibleCount || 0,
+                      refineBoundaries: segmentRefineBoundaries,
+                      onRefineBoundariesChange: setSegmentRefineBoundaries,
+                      refining: segmentRefining,
                       partSizes: segmentPartSizes,
                       minPartFaces: segmentMinPartFaces,
                       onMinPartFacesChange: setSegmentMinPartFaces,

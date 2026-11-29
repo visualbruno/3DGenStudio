@@ -60,8 +60,12 @@ def segment(
     min_faces: int = 20,
     min_area_frac: float = 0.004,
     fold_cap_deg: float = 88.0,
+    parts=None,
 ) -> np.ndarray:
-    """Return an int array of length ``n_faces`` giving a chart id per face."""
+    """Return an int array of length ``n_faces`` giving a chart id per face.
+
+    ``parts`` (optional, one id per face) fences the growth: no chart ever
+    spans two parts, so every part boundary is a seam."""
     F = mesh.n_faces
     normals = mesh.face_normals
     areas = mesh.face_areas
@@ -78,6 +82,8 @@ def segment(
     nbr = [dict() for _ in range(F)]
     for (fa, fb), ang in zip(adj, adj_ang):
         ca, cb = int(fa), int(fb)
+        if parts is not None and parts[ca] != parts[cb]:
+            continue
         nbr[ca][cb] = max(nbr[ca].get(cb, 0.0), ang)
         nbr[cb][ca] = max(nbr[cb].get(ca, 0.0), ang)
 
@@ -251,6 +257,7 @@ def refine_merge(
     arap_iters: int = 4,
     vertex_weight=None,
     make_disk: bool = True,
+    parts=None,
 ) -> np.ndarray:
     """Merge adjacent charts validated by the *actual* flattening.
 
@@ -273,6 +280,8 @@ def refine_merge(
     Fc = mesh.faces
     areas = mesh.face_areas
     adj = mesh.adjacency
+    if parts is not None:                # never merge across a part boundary
+        adj = adj[parts[adj[:, 0]] == parts[adj[:, 1]]]
     labels = labels.copy()
     cache: dict[tuple, tuple] = {}
 

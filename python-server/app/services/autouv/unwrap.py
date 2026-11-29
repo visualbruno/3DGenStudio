@@ -344,6 +344,7 @@ def unwrap(
     rejoin_limit: float = 1.45,
     absorb_ribbons: bool = True,
     ensure_disks: bool = True,
+    parts=None,
     progress=None,
     verbose: bool = True,
 ) -> UnwrapResult:
@@ -407,6 +408,18 @@ def unwrap(
         stacked[list(stack)] = True
         keep_ids = np.nonzero(~stacked)[0]
         mesh = Mesh(full_mesh.vertices, fullF[keep_ids])
+    # ---- part labels (one per input face) onto the working faces -----------
+    # Every part boundary becomes a protected seam: no chart grows or merges
+    # across it, and re-joining / strip absorption never undo it. Border
+    # refinement may still slide it a few rings onto a cheaper path, which is
+    # what cleans up segmentations computed on a coarse proxy.
+    part_of = None
+    if parts is not None:
+        parts = np.asarray(parts, dtype=np.int64).ravel()
+        if len(parts) != len(pre_weld_faces):
+            raise ValueError(f"parts has {len(parts)} labels for {len(pre_weld_faces)} faces")
+        fidx = weld_info["face_index"] if welded else np.arange(full_mesh.n_faces)
+        part_of = parts[np.asarray(fidx)[keep_ids]]
     stack_ids = np.array(sorted(stack), dtype=np.int64)
     stack_keeper = np.array([stack[i][0] for i in stack_ids], dtype=np.int64)
     stack_perm = np.array([stack[i][1] for i in stack_ids], dtype=np.int64).reshape(-1, 3)
@@ -435,6 +448,7 @@ def unwrap(
         min_faces=min_faces,
         min_area_frac=min_area_frac,
         fold_cap_deg=fold_cap_deg,
+        parts=part_of,
     )
     if verbose:
         print(f"[segment] {int(labels.max()) + 1} charts in "
@@ -450,6 +464,7 @@ def unwrap(
             arap_iters=arap_iters,
             vertex_weight=vertex_weight,
             make_disk=ensure_disks,
+            parts=part_of,
         )
 
     faces = mesh.faces
@@ -574,6 +589,21 @@ def unwrap(
         if keep_rows is not None:
             labels = _symmetry.split_by_plane(mesh, labels, plane)
         labels = _split_disconnected(mesh, labels)
+        fence_rows, fence_edges = keep_rows, keep_edges
+        if part_of is not None:
+            # each chart belongs to the part holding most of its area; the
+            # fence is every edge between charts of different parts
+            nl = int(labels.max()) + 1
+            npart = int(part_of.max()) + 1
+            share = np.zeros((nl, npart))
+            np.add.at(share, (labels, part_of), areas)
+            chart_part = share.argmax(axis=1)
+            adj = mesh.adjacency
+            pr = chart_part[labels[adj[:, 0]]] != chart_part[labels[adj[:, 1]]]
+            st["part_seam_edges"] = int(pr.sum())
+            fence_rows = pr if fence_rows is None else (fence_rows | pr)
+            fe = set(map(tuple, np.sort(mesh.adjacency_edges[pr], axis=1).tolist()))
+            fence_edges = fe if fence_edges is None else (fence_edges | fe)
         n0 = int(labels.max()) + 1
         t_b = time.time()
 
@@ -594,14 +624,14 @@ def unwrap(
         if rejoin and len(work) > 1:
             work, st["rejoin"] = _rejoin.rejoin_islands(
                 mesh, work, flatten, flatten_fast=flatten_fast, up_axis=up_axis,
-                keep_rows=keep_rows,
+                keep_rows=fence_rows,
                 limit=rejoin_limit, floor=rejoin_limit,
                 progress=lambda p: report("rejoin", p))
         t_d = time.time()
 
         # ---- lay thin strip islands back onto their neighbour ----------------
         if absorb_ribbons and len(work) > 1:
-            work, st["ribbons"] = _ribbons.absorb_ribbons(mesh, work, keep_edges=keep_edges)
+            work, st["ribbons"] = _ribbons.absorb_ribbons(mesh, work, keep_edges=fence_edges)
         # ---- treads, pipes, cans: exact rectangles instead of bananas -------
         if unroll_bands:
             work, st["bands_unrolled"] = _spin.unroll_bands(mesh, work)
@@ -621,7 +651,9 @@ def unwrap(
     # fragmented and the model looks organic, cut it the way an artist would
     # (autouv.planner), lay that out with the same passes, keep the better.
     rescue = "off"
-    if character_rescue and mesh.n_faces >= 200:
+    if part_of is not None:
+        rescue = "parts"                 # the parts already decide the cuts
+    elif character_rescue and mesh.n_faces >= 200:
         q0 = _work_quality(mesh, work)
         if (q0[1] > 0.02 or q0[0] >= 60) and _looks_organic(mesh):
             report("rescue", 0.0)
@@ -809,6 +841,8 @@ def unwrap(
         # extra charts made by splitting charts that folded over themselves
         "fold_splits": int(n_folds_split),
         "character_rescue": rescue,
+        "parts": int(len(np.unique(part_of))) if part_of is not None else 0,
+        "part_seam_edges": int(lay.get("part_seam_edges", 0)),
         "bands_unrolled": int(lay.get("bands_unrolled", 0)),
         "symmetry_share": round(float(plane[2]), 4) if plane is not None else 0.0,
         "mid_line_edges": int(keep_rows.sum()) if keep_rows is not None else 0,

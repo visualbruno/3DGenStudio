@@ -23,6 +23,9 @@ export default function SegmentationToolsPanel({
   parts,
   onPartsChange,
   partCount,
+  refineBoundaries,
+  onRefineBoundariesChange,
+  refining,
   partSizes,
   minPartFaces,
   onMinPartFacesChange,
@@ -152,7 +155,13 @@ export default function SegmentationToolsPanel({
           <div className="mesh-editor-panel__hint">
             {partCount} part{partCount === 1 ? '' : 's'} on screen
             {analysis.minParts > parts ? ` · only ${analysis.minParts} regions available` : ''}
+            {refining ? ' · refining boundaries…' : ''}
           </div>
+          <ToggleField
+            label="Refine boundaries"
+            hint="Move each boundary off the coarse analysis grid onto the nearest crease or shortest path on the real mesh. Turn off to see the raw analysis."
+            value={refineBoundaries} onChange={onRefineBoundariesChange}
+          />
           <RangeField
             label="Explode"
             hint="Push the parts apart to see inside the split. Preview only — the mesh and the export are untouched."
@@ -373,6 +382,17 @@ export default function SegmentationToolsPanel({
           label="Crease weight" min={0} max={4} step={0.1} decimals={1}
           hint="Separate parts by the fold along their shared boundary — a panel line."
           value={o.w_concavity} onChange={value => setOption('w_concavity', value)} disabled={busy}
+        />
+        <RangeField
+          label="Smallest part" min={0} max={5} step={0.1} decimals={1} suffix="%"
+          hint="Pieces smaller than this share of the surface (eyes, bolts, bumps) join a neighbour first, so every Parts level is a real part. 0 keeps them as parts of their own."
+          value={Math.round((o.min_part ?? 0.01) * 1000) / 10}
+          onChange={value => setOption('min_part', value / 100)} disabled={busy}
+        />
+        <RangeField
+          label="Loose-piece cost" min={0} max={4} step={0.1} decimals={1}
+          hint="How hard it is to join two separate pieces of the mesh. Small ones still join early; large ones (a sword, a helmet) stay their own part. 0 joins them only at the very end."
+          value={o.shell_bridge ?? 2} onChange={value => setOption('shell_bridge', value)} disabled={busy}
         />
         <NumberField
           label="Thickness rays" min={4} max={128} step={2}

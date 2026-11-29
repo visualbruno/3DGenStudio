@@ -673,6 +673,8 @@ export const DEFAULT_SEGMENT_OPTIONS = {
   convex_eta: 0.12,
   w_thickness: 1,
   w_concavity: 1,
+  shell_bridge: 2,
+  min_part: 0.01,
   precise: true,
 }
 

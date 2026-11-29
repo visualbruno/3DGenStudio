@@ -301,8 +301,65 @@ def _smooth_sdf(sdf, pairs, iterations: int, sigma: float):
 
 
 # ---------------------------------------------------------------------------
+# Loose shells
+# ---------------------------------------------------------------------------
+
+def _shells(n: int, pairs: dict) -> np.ndarray:
+    """Connected component id per proxy face over the dual graph."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if not pairs:
+        return np.arange(n)
+    ij = np.array(list(pairs.keys()), dtype=np.int64)
+    g = coo_matrix((np.ones(len(ij)), (ij[:, 0], ij[:, 1])), shape=(n, n))
+    return connected_components(g, directed=False)[1]
+
+
+def _shell_bridges(shell, centers, mean_len: float, crease: float) -> dict:
+    """One synthetic edge from every loose shell to the nearest other shell.
+
+    Disconnected shells share no edge, so without this the greedy merge can
+    never join them and they are fused only after everything else, at the very
+    top of the hierarchy. On generator output -- eyes, lashes, buttons, bolts,
+    decimation shards -- that spends the first dozens of Parts-slider levels on
+    specks: 8 parts on a 26-shell character was 99.7% one piece plus 7 specks,
+    and the real limb boundaries only appeared past ~30.
+
+    A bridge is priced like a deep concave crease (``crease`` x one mean edge
+    length) at the two closest faces. The ordinary size term in
+    _RegionGraph.cost then does the sorting: a speck is tiny, so its bridge is
+    cheap and it joins its neighbour early, while a large separate shell (a
+    sword, a helmet) is expensive to join and stays a part of its own.
+    """
+    from scipy.spatial import cKDTree
+    bridges: dict[tuple[int, int], list[float]] = {}
+    group = shell.copy()
+    # Boruvka rounds: every group links to its nearest other group, then the
+    # linked groups fuse. One round is not enough -- two specks that are each
+    # other's nearest (an eye and its lashes) would only link to each other and
+    # stay an island until the very top again.
+    while len(np.unique(group)) > 1:
+        links = []
+        for gid in np.unique(group):
+            inside = np.flatnonzero(group == gid)
+            outside = np.flatnonzero(group != gid)
+            dist, idx = cKDTree(centers[outside]).query(centers[inside], k=1)
+            j = int(np.argmin(dist))
+            links.append((int(inside[j]), int(outside[idx[j]])))
+        for a, b in links:
+            key = (a, b) if a < b else (b, a)
+            bridges[key] = [mean_len, crease * mean_len]
+            ga, gb = group[a], group[b]
+            group[group == gb] = ga
+    return bridges
+
+
+# ---------------------------------------------------------------------------
 # Hierarchical clustering
 # ---------------------------------------------------------------------------
+
+_SPECK_FACTOR = 1e-4
+
 
 class _RegionGraph:
     """Regions of the proxy under greedy merging, with a lazily-updated heap.
@@ -313,8 +370,10 @@ class _RegionGraph:
     longer match is simply discarded.
     """
 
-    def __init__(self, areas, sdf, centers, pairs, w_sdf: float, w_ang: float):
+    def __init__(self, areas, sdf, centers, pairs, w_sdf: float, w_ang: float,
+                 min_part: float = 0.0):
         n = len(areas)
+        self.min_part = float(min_part)
         self.n = n
         self.alive = np.ones(n, dtype=bool)
         self.area = areas.astype(np.float64).copy()
@@ -339,7 +398,15 @@ class _RegionGraph:
         # long shared boundary is evidence that the two belong together.
         size = math.sqrt(min(self.area[a], self.area[b]) / self.total_area)
         boundary = math.sqrt(max(length / self.mean_len, 1e-6))
-        return (self.w_sdf * d_sdf + self.w_ang * angle + 1e-5) * size / boundary
+        cost = (self.w_sdf * d_sdf + self.w_ang * angle + 1e-5) * size / boundary
+        # A region under `min_part` of the surface is a speck, not a part: it
+        # merges before any two real parts do, whatever crease surrounds it.
+        # Otherwise a small bump behind a deep concave crease (an ear lobe, a
+        # bolt head) outlives real limb boundaries and wastes a Parts level.
+        # Specks keep their relative order (the factor is uniform).
+        if size * size < self.min_part:
+            cost *= _SPECK_FACTOR
+        return cost
 
     def merge(self, a: int, b: int) -> None:
         area_a, area_b = self.area[a], self.area[b]
@@ -365,10 +432,11 @@ class _RegionGraph:
         self.version[a] += 1
 
 
-def _cluster(areas, sdf, centers, pairs, w_sdf: float, w_ang: float):
-    graph = _RegionGraph(areas, sdf, centers, pairs, w_sdf, w_ang)
+def _cluster(areas, sdf, centers, pairs, w_sdf: float, w_ang: float, min_part: float = 0.0):
+    graph = _RegionGraph(areas, sdf, centers, pairs, w_sdf, w_ang, min_part)
     history: list[tuple[int, int]] = []
     costs: list[float] = []
+    speck: list[bool] = []          # merge absorbed a region under min_part
     heap: list[tuple] = []
     counter = 0
     for (a, b) in pairs:
@@ -385,6 +453,7 @@ def _cluster(areas, sdf, centers, pairs, w_sdf: float, w_ang: float):
             continue
         if b not in graph.nbr[a]:
             continue
+        speck.append(min(graph.area[a], graph.area[b]) / graph.total_area < graph.min_part)
         graph.merge(a, b)
         history.append((int(a), int(b)))
         costs.append(float(cost))
@@ -443,14 +512,15 @@ def _cluster(areas, sdf, centers, pairs, w_sdf: float, w_ang: float):
                 continue
             parent[rv] = ru
             history.append((int(ids[ru]), int(ids[rv])))
+            speck.append(False)
             synthetic *= 1.06
             costs.append(synthetic)
             regions -= 1
 
-    return history, costs, regions, shells
+    return history, costs, regions, shells, speck
 
 
-def _suggest_parts(costs: list[float], n: int, kmin: int = 2, kmax: int = 48):
+def _suggest_parts(costs: list[float], n: int, kmin: int = 2, kmax: int = 48, speck=None):
     """The most natural place to stop merging.
 
     A part count is a good stopping point when the next merge is much more
@@ -467,12 +537,24 @@ def _suggest_parts(costs: list[float], n: int, kmin: int = 2, kmax: int = 48):
     """
     if len(costs) < 8:
         return None
+    # Speck merges (see _RegionGraph.cost) are priced near zero on purpose. They
+    # are not part boundaries, so they must not serve as the "previous" merge
+    # either: the step from the last speck merge to the first real one would
+    # otherwise be the biggest jump on the mesh and win every time.
+    prev_real = [0.0] * len(costs)
+    last = 0.0
+    for i, c in enumerate(costs):
+        prev_real[i] = last
+        if not (speck is not None and speck[i]):
+            last = c
     best_k, best_score = None, 0.0
     for k in range(kmin, kmax + 1):
         i = n - k - 1
         if i < 1 or i >= len(costs):
             continue
-        previous = costs[i - 1]
+        if speck is not None and speck[i]:
+            continue
+        previous = prev_real[i]
         if previous <= 1e-12:
             continue
         score = (costs[i] / previous) * costs[i]
@@ -571,10 +653,16 @@ def run_segment(mesh: trimesh.Trimesh, options: SegmentOptions, progress=None) -
     if not pairs:
         raise ValueError("No face adjacency found — the mesh is all loose triangles.")
     sdf = _smooth_sdf(sdf, pairs, int(options.sdf_smooth), float(options.sdf_sigma))
+    shell = _shells(len(faces), pairs)
+    n_shells = int(len(np.unique(shell)))
+    if n_shells > 1 and float(options.shell_bridge) > 0.0:
+        mean_len = float(np.mean([v[0] for v in pairs.values()]))
+        pairs = {**pairs, **_shell_bridges(shell, centers, mean_len, float(options.shell_bridge))}
 
     emit("cluster", 0.6, f"Merging {len(faces):,} regions…")
-    history, costs, remaining, shells = _cluster(
-        areas, sdf, centers, pairs, float(options.w_thickness), float(options.w_concavity))
+    history, costs, remaining, _, speck = _cluster(
+        areas, sdf, centers, pairs, float(options.w_thickness), float(options.w_concavity),
+        float(options.min_part))
 
     emit("map", 0.75, f"Mapping {face_count:,} faces onto the proxy…")
     mapping = _map_to_proxy(mesh, proxy, progress=emit)
@@ -583,14 +671,14 @@ def run_segment(mesh: trimesh.Trimesh, options: SegmentOptions, progress=None) -
     return {
         "faceCount": int(face_count),
         "proxyFaceCount": int(len(faces)),
-        "shells": int(shells),
+        "shells": n_shells,
         "minParts": int(max(1, remaining)),
         "escapeRatio": round(float(escape_ratio), 4),
         "rayTarget": ray_target,
         "note": ("Thickness was measured on the decimated proxy: this mesh is too dense to "
                  "ray-cast without the embreex accelerator, which is not installed. Thin "
                  "details may be under-separated.") if degraded else None,
-        "suggestedParts": _suggest_parts(costs, len(faces)),
+        "suggestedParts": _suggest_parts(costs, len(faces), speck=speck),
         "history_b64": _b64(np.asarray(history, dtype=np.int32).reshape(-1, 2), np.int32),
         "costs_b64": _b64(np.asarray(costs, dtype=np.float32), np.float32),
         "mapping_b64": _b64(mapping, np.int32),
