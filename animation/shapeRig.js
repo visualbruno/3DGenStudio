@@ -1508,10 +1508,11 @@ function branchPieces(shape, id) {
 // ---- 7. off the main thread ---------------------------------------------------------------
 
 /**
- * Run analyze_shape ('analyze') or build_rig ('build') work on a worker thread
- * (shapeRigWorker.js): seconds of CPU on a generated mesh, in a process that
- * also serves the app. data: { buffer, payload, options, numberAll? }.
- * Resolves the worker's result with its byte arrays as Buffers.
+ * Run rigging work on a worker thread (shapeRigWorker.js): seconds of CPU on
+ * a generated mesh, in a process that also serves the app. Tasks: 'analyze'
+ * (analyze_shape), 'build' (build_rig), 'partsMask', 'describe' (describe_mesh),
+ * 'edit' (edit_mesh_parts), 'bindParts' (rebind_weights mode "parts").
+ * Resolves the worker's result with its byte arrays (png, buffer, glb) as Buffers.
  */
 export function runShapeRigTask(task, data) {
   return new Promise((resolve, reject) => {
@@ -1527,7 +1528,10 @@ export function runShapeRigTask(task, data) {
     worker.on('message', (message) => {
       if (message?.type === 'done') {
         const r = message.result;
-        settle(resolve, { ...r, png: asBuffer(r.png), ...(r.buffer ? { buffer: asBuffer(r.buffer) } : {}) });
+        const out = { ...r };
+        for (const key of ['png', 'buffer', 'glb']) if (out[key]) out[key] = asBuffer(out[key]);
+        if (out.after?.png) out.after = { ...out.after, png: asBuffer(out.after.png) };
+        settle(resolve, out);
       } else if (message?.type === 'error') {
         settle(reject, new Error(message.message));
       }

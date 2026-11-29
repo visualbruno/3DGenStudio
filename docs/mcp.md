@@ -117,6 +117,7 @@ Connect with transport "Streamable HTTP" to `http://localhost:3001/mcp`.
 | AI actions | `generate_image`, `edit_image`, `generate_mesh`, `generate_mesh_tencent`, `generate_mesh_tripo`, `generate_mesh_hitem`, `get_mesh_result`, `edit_mesh`, `texture_mesh`, `rig_mesh_api` |
 | Mesh tools | `auto_uv_mesh`, `auto_retopo_mesh`, `repair_mesh`, `auto_rig_mesh`, `optimize_mesh`, `convert_mesh_fbx` (all fully-typed), `run_mesh_tool` (the same operations, untyped), `export_mesh` |
 | Mesh finishing | `inspect_mesh` (Game-Ready check), `bake_mesh_maps`, `generate_lods`, `generate_collision`, `move_mesh_pivot`, `transfer_rig` |
+| Mesh parts | `describe_mesh` (see a mesh as numbered parts), `edit_mesh_parts` (delete / keep / move / rotate / scale / mirror / separate / rename parts) |
 | Assets | `list_assets`, `list_library_assets`, `view_asset`, `download_asset`, `upload_asset`, `link_asset`, `unlink_asset`, `delete_asset` |
 | Asset tags | `list_asset_tags`, `tag_asset`, `find_assets_by_tags` |
 | Asset library | `import_library_assets`, `rename_library_asset`, `delete_library_asset` |
@@ -128,7 +129,7 @@ Connect with transport "Streamable HTTP" to `http://localhost:3001/mcp`.
 
 ### Context cost and loading only the groups you need
 
-An MCP client injects the **whole tool catalog into the model's system prompt on every request**, before the model reads your message. All 114 tools cost ~207 KB of JSON plus ~5 KB of server instructions — roughly **58,900 tokens per session**, whether or not a single tool is called. That is why even asking a model "are you connected to 3d-gen-studio?" appears to consume ~57k tokens: the question is ~10 tokens, the connection is the rest.
+An MCP client injects the **whole tool catalog into the model's system prompt on every request**, before the model reads your message. All 116 tools cost ~216 KB of JSON plus ~15 KB of server instructions — roughly **64,100 tokens per session**, whether or not a single tool is called. That is why even asking a model "are you connected to 3d-gen-studio?" appears to consume ~57k tokens: the question is ~10 tokens, the connection is the rest.
 
 Clients that load tool schemas lazily (Claude Code fetches them on demand) pay almost nothing. For clients that load everything eagerly — most local LLM stacks — load only the groups you need, either with the `--tools` flag or the `MCP_TOOLS` environment variable:
 
@@ -160,19 +161,20 @@ Unset, empty, or `all` loads every group, so nothing changes for an existing con
 
 | Selector | Tools | Catalog | Saved |
 |---|---|---|---|
-| *(unset)* / `all` | 114 | ~57,500 tokens | — |
-| `-mesh` | 100 | ~45,200 | 21% |
-| `-mesh,-actions` | 90 | ~38,700 | 33% |
+| *(unset)* / `all` | 116 | ~60,000 tokens | — |
+| `-mesh` | 100 | ~45,900 | 24% |
+| `-mesh,-actions` | 90 | ~39,400 | 34% |
 | `projects,graph,workflows,assets` | 34 | ~9,400 | 84% |
-| `projects,mesh,assets` | 35 | ~17,400 | 70% |
-| `projects,cards,assets` | 29 | ~6,700 | 88% |
+| `projects,mesh,assets` | 37 | ~19,200 | 68% |
+| `projects,cards,assets` | 29 | ~6,700 | 89% |
 | `projects,settings` | 10 | ~1,600 | 97% |
+| `animation,mesh` (the in-app "Animate with AI" agent) | 32 | ~27,900 | 54% |
 
 The server instructions are assembled to match, so dropping a group also drops its guidance, and the model is told which groups were left out — it reports them as "not exposed in this session" rather than claiming the app can't do it.
 
 Over the HTTP endpoint the same selector is available per request as `POST /mcp?tools=graph,workflows`, or as `settings.mcp.tools` for a persistent default.
 
-The heaviest groups are `animation` (~13,000 tokens across 16 tools), `mesh` (~12,300 across 14), `actions` (~6,500 across 10), `assets` (~3,900 across 14) and `tree` (~3,500 across 3) — the parameter-dense ones, since each tool documents its full option set with ranges and defaults. `batch` is ~3,800 across 6 tools, because a batch's whole vocabulary — variables, groups, stages, bindings — has to be explained somewhere and `get_batch` is where an agent reads it back. `building` is ~3,500 across 10, and `vfx` ~3,300 across 10, lighter per tool than their scope suggests because both push their vocabulary into a `describe_*` tool the caller fetches once instead of into every schema.
+The heaviest groups are `mesh` (~14,100 tokens across 16 tools), `animation` (~13,800 across 16), `actions` (~6,500 across 10), `assets` (~3,900 across 14) and `tree` (~3,500 across 3) — the parameter-dense ones, since each tool documents its full option set with ranges and defaults. `batch` is ~3,900 across 6 tools, because a batch's whole vocabulary — variables, groups, stages, bindings — has to be explained somewhere and `get_batch` is where an agent reads it back. `building` is ~3,500 across 10, and `vfx` ~3,300 across 10, lighter per tool than their scope suggests because both push their vocabulary into a `describe_*` tool the caller fetches once instead of into every schema.
 
 #### Tool *results* cost context too
 
@@ -280,7 +282,15 @@ Humanoids are well served by motion libraries and text-to-motion models; robots,
 - It returns the rig image, the chains, the branch table (to correct and call again on the same source asset) and the `inspect_rig` checks. `replace: true` rebuilds a mesh that is already rigged (its clips are dropped).
 - Benchmark (`node tools/bench-shape-rig.mjs`): on the bundled hand-rigged species, rebuilt fully automatically from the stripped mesh, chains land within ~2–4% of body size of the hand-made ones wherever the labels agree; facing or labels on winged/flat bodies are what the AI corrects.
 
-**Robots and other rigid meshes.** `rig_rigid_parts` rigs an *unrigged* mesh with no learned weights. It finds the parts either from the mesh's separate pieces (`islands`) or, for a fused mesh, from Smart Segmentation (`segment`, which needs the mesh-tools service). Parts that touch are linked, with the biggest part as the root and each part hanging from the neighbour it touches most. Joints sit at the contact points, and each vertex is weighted 1.0 to its part. The tool returns the part tree so you can correct it with `reparent`.
+**Robots and other rigid meshes.** `rig_rigid_parts` rigs an *unrigged* mesh with no learned weights. It finds the parts either from the mesh's separate pieces (`islands`), from `describe_mesh`'s numbered parts (`parts`, with `join: [[3, 7, 8]]` for pieces that move as one), or, for a fused mesh, from Smart Segmentation (`segment`, which needs the mesh-tools service). Parts that touch are linked, with the biggest part as the root and each part hanging from the neighbour it touches most. Joints sit at the contact points, and each vertex is weighted 1.0 to its part. The tool returns the part tree so you can correct it with `reparent`.
+
+**Meshes made of several pieces.** The rigging tools read a mesh as ONE surface: `build_rig` voxelises every triangle together and keeps the biggest connected body, so a sword in a hand, a helmet, eyes in their sockets, armour plates, a stand under the feet or floating debris were fused into the body or silently dropped. The `mesh` group's part tools make that visible and fixable:
+- `describe_mesh` numbers every **part** — the file's named objects, or the connected islands of a generated mesh (specks under `minPart` of the surface follow the part they touch) — in an image, with a table: name, material, triangles, share of the surface, centre and size, which parts it touches, how much of it is visible from outside (~0 = hidden inside another part), `floating`, `base` (a flat stand or ground plate), and on a rigged mesh the bones that move it. Hints name the usual problems.
+- `edit_mesh_parts` deletes / keeps parts, removes floating debris, moves / rotates / scales / mirrors parts (world space, baked into the vertices so skinned and static nodes behave the same), separates parts into named nodes and renames nodes — in one call, keeping materials, UVs, weights and clips. The result is compacted (deleted geometry leaves the file) and the parts come back **renumbered**.
+- `build_rig` `parts: {"3": "arm_R", "5": "head", "6": "rigid", "8": "exclude"}` leaves those parts out of the body the skeleton is read from, then binds them as solid pieces: a chain label means the bone that chain holds things with (an arm's hand, a leg's foot), `rigid` the bone that holds most of the part, `exclude` keeps ordinary skinning. `rebind_weights` mode `parts` does the same binding on a mesh that is already rigged.
+- Part numbers depend on the reading (`by`: `auto` / `node` / `island`, and `minPart`); the rigging tools take the same values as `partsBy` / `partsMinPart`. They are stable across `stripSkin` and the rig writers, so a part read on the unrigged file is the same part on its rigged version.
+
+The in-app "Animate with AI" agent loads the `animation` and `mesh` groups, so it can read and fix a multi-part mesh before rigging it. Tools from both groups mirror their previews and new versions into the Workspace.
 
 Everything runs in the app backend (`animation/` at the repo root) with no GPU; only `analyze_shape` / `build_rig` (and `rig_rigid_parts` with `segment`) call the Python mesh-tools service. Previews are flat-shaded silhouettes — enough to judge motion, not materials.
 
@@ -371,7 +381,7 @@ Two behaviours worth knowing:
 | `auto_uv_mesh`, `auto_retopo_mesh`, `repair_mesh`, `convert_mesh_fbx`, `inspect_mesh`, `bake_mesh_maps`, `generate_collision` | Python mesh-tools service (`:8200`) running — the desktop app can start it from Settings |
 | `auto_rig_mesh` | rigging service (`:8300`) running |
 | `optimize_mesh`, `generate_lods` | nothing extra (bundled gltfpack) |
-| `move_mesh_pivot`, `transfer_rig` | nothing extra (runs in the app backend) |
+| `move_mesh_pivot`, `transfer_rig`, `describe_mesh`, `edit_mesh_parts` | nothing extra (runs in the app backend) |
 | `describe_rig`, `inspect_rig`, `annotate_rig`, `preview_animation`, `save_animation`, `list_animations`, `delete_animation` | nothing extra (runs in the app backend); the mesh must be a rigged GLB |
 | `rig_rigid_parts` with `method: "segment"` | Python mesh-tools service (`:8200`); `islands` needs nothing extra |
 | `analyze_shape`, `build_rig` | Python mesh-tools service (`:8200`) for the shape skeleton; the rest runs in the app backend |

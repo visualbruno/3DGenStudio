@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { parseGlb, serializeGlb } from '../meshPivot.js';
 import { loadRig, computeNodeWorlds, restJointWorlds } from './gltfRig.js';
+import { matchRigRanges } from './meshParts.js';
 
 const FLOAT = 5126;
 const USHORT = 5123;
@@ -563,6 +564,57 @@ export function smoothWeights(buffer, { iterations = 3, strength = 0.5, bones = 
   const ed = openEditable(buffer);
   const { skipped } = writeWeights(ed, rig, joints, weights);
   return { buffer: finish(ed), vertices: g.vertexCount, skipped };
+}
+
+/**
+ * Bind whole parts RIGIDLY: every vertex of a part gets weight 1 on one bone,
+ * so a sword, a helmet, an eye or an armour plate moves as a solid piece
+ * instead of bending with the limbs around it. `groups` from
+ * meshParts.resolvePartBones: [{ part, members: [{range, vertices}], bone }]
+ * where `range` indexes `soupRanges` (the soup the parts were read from - the
+ * rig's own ranges are matched to it) and `bone` null = the bone that moves
+ * the part most now.
+ */
+export function bindRigid(buffer, groups, soupRanges) {
+  const rig = loadRig(buffer);
+  const g = rig.geometry;
+  const matched = matchRigRanges({ ranges: soupRanges }, g.ranges);
+  const joints = g.joints.slice();
+  const weights = g.weights.slice();
+  const bound = [];
+  for (const group of groups) {
+    const verts = [];
+    let unskinned = 0;
+    for (const m of group.members) {
+      const rr = matched[m.range];
+      if (!rr || !rr.skinned || rr.remapped) { unskinned += m.vertices.length; continue; }
+      for (const v of m.vertices) verts.push(rr.offset + v);
+    }
+    if (!verts.length) {
+      bound.push({ part: group.part, bone: null, vertices: 0, note: 'not skinned to this skeleton - nothing to bind' });
+      continue;
+    }
+    let j;
+    if (group.bone) {
+      j = rig.jointByName.get(group.bone);
+      if (j === undefined) throw new Error(`No bone named "${group.bone}".`);
+    } else {
+      const tally = new Map();
+      for (const v of verts) for (let k = 0; k < 4; k += 1) {
+        const jj = g.joints[v * 4 + k];
+        if (jj >= 0 && g.weights[v * 4 + k] > 0) tally.set(jj, (tally.get(jj) || 0) + g.weights[v * 4 + k]);
+      }
+      j = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+    }
+    for (const v of verts) {
+      joints[v * 4] = j; weights[v * 4] = 1;
+      for (let k = 1; k < 4; k += 1) { joints[v * 4 + k] = -1; weights[v * 4 + k] = 0; }
+    }
+    bound.push({ part: group.part, bone: rig.joints[j].name, vertices: verts.length, ...(unskinned ? { unskinnedVertices: unskinned } : {}) });
+  }
+  const ed = openEditable(buffer);
+  const { skipped } = writeWeights(ed, rig, joints, weights);
+  return { buffer: finish(ed), bound, skipped };
 }
 
 function boundsScale(p) {

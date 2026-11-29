@@ -21,6 +21,10 @@ import { renameBones, namingScheme, addBone, splitBone, smoothWeights, rebuildWe
 import { mapRigs } from './retarget.js';
 import { readStaticMesh, soupGlb, islandLabels, planRigidRig, buildRigidRig } from './rigid.js';
 import { analyzeShapeMesh, buildShapeRig, renderShapeAnalysis, stripSkin } from './shapeRig.js';
+import { readMeshSoup, computeParts, describeParts, editParts, resolvePartBones } from './meshParts.js';
+import { bindRigid } from './rigEdit.js';
+import { serializeGlb } from '../meshPivot.js';
+import { readAccessor } from '../meshRigTransfer.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixture = name => fs.readFileSync(path.join(ROOT, 'resources', 'animations', `${name}-animations.glb`));
@@ -611,6 +615,139 @@ test('shape analysis renders a numbered PNG and numbers every branch once', () =
   assert.equal(new Set(ids).size, ids.length);
   const png = renderShapeAnalysis(look.mesh, look.table, look.pass.description, { shape: look.shape, views: ['left'], size: 160 });
   assert.equal(png.readUInt32BE(0), 0x89504e47);
+});
+
+// ---- mesh parts (describe_mesh / edit_mesh_parts / binding parts) ----------------------
+
+// A low-poly "robot" of named nodes: a body box, a head child (rotated,
+// scaled), two arms sharing ONE mesh (the right one mirrored) and a floor.
+function robotGlb() {
+  const geoms = [new THREE.BoxGeometry(1, 1.2, 0.6), new THREE.SphereGeometry(0.3, 12, 8), new THREE.BoxGeometry(0.8, 0.2, 0.2), new THREE.BoxGeometry(3, 0.05, 3)];
+  const chunks = [];
+  let length = 0;
+  const bufferViews = [];
+  const accessors = [];
+  const push = (typed, type, comps, minmax) => {
+    const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
+    const pad = (4 - (length % 4)) % 4;
+    if (pad) { chunks.push(Buffer.alloc(pad)); length += pad; }
+    bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
+    chunks.push(bytes);
+    length += bytes.length;
+    const accessor = { bufferView: bufferViews.length - 1, componentType: typed instanceof Float32Array ? 5126 : 5123, count: typed.length / comps, type };
+    if (minmax) {
+      accessor.min = [0, 1, 2].map(c => Math.min(...Array.from({ length: typed.length / 3 }, (_, i) => typed[i * 3 + c])));
+      accessor.max = [0, 1, 2].map(c => Math.max(...Array.from({ length: typed.length / 3 }, (_, i) => typed[i * 3 + c])));
+    }
+    accessors.push(accessor);
+    return accessors.length - 1;
+  };
+  const meshes = geoms.map((g, i) => ({ primitives: [{ attributes: {
+    POSITION: push(new Float32Array(g.attributes.position.array), 'VEC3', 3, true),
+    NORMAL: push(new Float32Array(g.attributes.normal.array), 'VEC3', 3)
+  }, indices: push(new Uint16Array(g.index.array), 'SCALAR', 1), material: i === 3 ? 1 : 0 }] }));
+  const json = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0, 4] }],
+    nodes: [
+      { name: 'Body', mesh: 0, translation: [0, 1.0, 0], children: [1, 2, 3] },
+      { name: 'Head', mesh: 1, translation: [0, 0.9, 0], rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 4, 0)).toArray(), scale: [1.2, 1.2, 1.2] },
+      { name: 'ArmL', mesh: 2, translation: [0.9, 0.3, 0] },
+      { name: 'ArmR', mesh: 2, translation: [-0.9, 0.3, 0], scale: [-1, 1, 1] },
+      { name: 'Floor', mesh: 3, translation: [0, 0.025, 0] }
+    ],
+    meshes, accessors, bufferViews, buffers: [{ byteLength: 0 }], materials: [{ name: 'Robot' }, { name: 'Ground' }]
+  };
+  const bin = Buffer.concat(chunks);
+  json.buffers[0].byteLength = bin.length;
+  return serializeGlb(json, bin);
+}
+const nodeBox = (buffer, name) => {
+  const soup = readMeshSoup(buffer);
+  const range = soup.ranges.find(r => soup.json.nodes[r.nodeIndex].name === name);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let v = range.offset; v < range.offset + range.count; v += 1) for (let c = 0; c < 3; c += 1) {
+    min[c] = Math.min(min[c], soup.positions[v * 3 + c]); max[c] = Math.max(max[c], soup.positions[v * 3 + c]);
+  }
+  return { min, max };
+};
+
+test('mesh parts: named nodes are parts; low-poly plates touching face to face count as touching; a floor plate is a base', () => {
+  const d = describeParts(robotGlb(), { image: false });
+  assert.equal(d.by, 'node');
+  const byName = Object.fromEntries(d.parts.map(p => [p.name, p]));
+  assert.deepEqual(Object.keys(byName).sort(), ['ArmL', 'ArmR', 'Body', 'Floor', 'Head']);
+  assert.deepEqual([...byName.Body.touches].sort(), [byName.ArmL.id, byName.ArmR.id, byName.Head.id].sort());
+  assert.ok(byName.Floor.base && byName.Floor.floating);
+  assert.ok(!byName.ArmL.floating);
+  assert.ok(d.hints.some(h => /Flat plate/.test(h)));
+});
+
+test('mesh parts: a generated-style mesh reads by islands, specks follow their part, ids survive stripSkin', () => {
+  const buffer = fixture('human-base');
+  const info = computeParts(readMeshSoup(buffer));
+  assert.equal(info.by, 'island');
+  assert.equal(info.parts.length, 5); // body, two legs, two arms (the fingers are specks of the arms)
+  assert.ok(info.specks.count > 20 && info.parts.filter(p => p.specks).length === 2);
+  const again = computeParts(readMeshSoup(stripSkin(buffer)));
+  assert.deepEqual(Array.from(again.partOfTri), Array.from(info.partOfTri));
+});
+
+test('mesh parts: edits delete, move, mirror and separate in world space, keep winding, and compact the file', () => {
+  const glb = robotGlb();
+  const ids = Object.fromEntries(describeParts(glb, { image: false }).parts.map(p => [p.name, p.id]));
+  const { buffer, report } = editParts(glb, {}, {
+    delete: [ids.Floor],
+    transform: [{ parts: [ids.Head], scale: 2, pivot: 'base' }, { parts: [ids.ArmR], translate: [0, 0.5, 0] }, { parts: [ids.ArmL], mirror: 'x', pivot: [0, 0, 0] }],
+    separate: [{ parts: [ids.ArmR], name: 'ArmR_sep' }],
+    rename: { [ids.Body]: 'Torso' }
+  });
+  assert.equal(report.removedTriangles, 12);
+  const names = readMeshSoup(buffer).ranges.map(r => readMeshSoup(buffer).json.nodes[r.nodeIndex].name);
+  assert.deepEqual(names.sort(), ['ArmL', 'ArmR_sep', 'Head', 'Torso']);
+  const head = nodeBox(buffer, 'Head');
+  assert.ok(Math.abs(head.min[1] - 1.54) < 0.01 && Math.abs(head.max[1] - 2.98) < 0.01, `head ${head.min[1]}..${head.max[1]}`);
+  const armR = nodeBox(buffer, 'ArmR_sep');
+  assert.ok(Math.abs(armR.min[1] - 1.7) < 0.01 && armR.max[0] < -0.49);
+  const armL = nodeBox(buffer, 'ArmL'); // mirrored to the other side
+  assert.ok(armL.max[0] < -0.49);
+  // Every triangle still faces the way its normals say (mirrors and baked
+  // negative-scale nodes flip the winding).
+  const soup = readMeshSoup(buffer);
+  const { json, bin } = soup;
+  for (const range of soup.ranges) {
+    const prim = json.meshes[range.meshIndex].primitives[range.primitiveIndex];
+    const P = readAccessor(json, bin, prim.attributes.POSITION).values;
+    const N = readAccessor(json, bin, prim.attributes.NORMAL).values;
+    const I = readAccessor(json, bin, prim.indices).values;
+    for (let t = 0; t < I.length; t += 3) {
+      const [a, b, c] = [I[t], I[t + 1], I[t + 2]];
+      const u = [0, 1, 2].map(k => P[b * 3 + k] - P[a * 3 + k]);
+      const v = [0, 1, 2].map(k => P[c * 3 + k] - P[a * 3 + k]);
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const dot = [0, 1, 2].reduce((s, k) => s + face[k] * (N[a * 3 + k] + N[b * 3 + k] + N[c * 3 + k]), 0);
+      assert.ok(dot > 0, `${json.nodes[range.nodeIndex].name}: triangle ${t / 3} faces against its normals`);
+    }
+  }
+  assert.ok(!json.meshes.some(m => !(json.nodes || []).some(n => n.mesh === json.meshes.indexOf(m))), 'unused meshes are pruned');
+  assert.ok(buffer.length < glb.length + 4096, 'deleted and superseded bytes leave the file');
+});
+
+test('mesh parts: binding a part to a chain uses the bone it holds with; auto weighs by surface', () => {
+  const buffer = fixture('human-base');
+  const soup = readMeshSoup(buffer);
+  const info = computeParts(soup);
+  const opened = openRig(buffer);
+  const rightArm = info.parts.findIndex(p => p.centre[0] < -0.3);
+  const leftArm = info.parts.findIndex(p => p.centre[0] > 0.3 && p.max[1] > 1.3);
+  const groups = resolvePartBones(soup, info, { [rightArm]: 'arm_R', [leftArm]: 'auto' }, opened);
+  assert.equal(groups[0].bone, 'hand_r'); // not the middle-finger tip the arm chain ends in
+  assert.equal(groups[1].bone, 'upperarm_l'); // not a finger: fingers are dense, not big
+  const { buffer: out, bound } = bindRigid(buffer, groups, soup.ranges);
+  assert.equal(bound[0].bone, 'hand_r');
+  const after = describeParts(out, { rig: openRig(out), image: false });
+  assert.deepEqual(after.parts[rightArm].bones, [{ bone: 'hand_r', chain: 'arm_R', share: 1 }]);
+  assert.throws(() => resolvePartBones(soup, info, { 9: 'auto' }, opened), /no part 9/);
 });
 
 console.log(`${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

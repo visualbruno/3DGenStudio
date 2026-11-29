@@ -1,6 +1,7 @@
 // OpenAI Codex CLI - the user's own installed, logged-in CLI (their ChatGPT
 // SUBSCRIPTION, no API key). It runs the agent loop and calls this app's tools
-// through the stdio MCP bridge (mcp/stdio.js), limited to the animation group.
+// through the stdio MCP bridge (mcp/stdio.js), limited to the agent's tool
+// groups (AGENT_TOOL_GROUPS: animation + mesh).
 //
 // NOT VERIFIED against a real Codex install (none on the build machine). The
 // flags follow the published `codex exec` reference: --json (one JSONL event a
@@ -15,6 +16,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { launch, killTree, runDirectory } from '../executable.js';
+import { AGENT_TOOL_GROUPS } from '../tools.js';
 
 const STDIO_BRIDGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'mcp', 'stdio.js');
 const toml = s => `"${String(s).replace(/\\/g, '/').replace(/"/g, '\\"')}"`;
@@ -29,7 +31,7 @@ export async function runCodex({ cli, model, system, runId, baseUrl, resumeId, u
   ].join(',');
   const overrides = [
     `mcp_servers.genstudio.command=${toml(process.execPath)}`,
-    `mcp_servers.genstudio.args=[${toml(STDIO_BRIDGE)},"--tools=animation"]`,
+    `mcp_servers.genstudio.args=[${toml(STDIO_BRIDGE)},"--tools=${AGENT_TOOL_GROUPS.join(',')}"]`,
     `mcp_servers.genstudio.env={${envTable}}`,
     'approval_policy="never"'
   ];

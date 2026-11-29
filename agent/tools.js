@@ -1,4 +1,4 @@
-// The animation tools for the API providers, served IN-PROCESS: the same MCP
+// The agent's tools for the API providers, served IN-PROCESS: the same MCP
 // server external agents talk to, connected through an in-memory transport.
 // Schemas, validation, descriptions and behaviour are therefore identical for
 // Claude Code, Codex, the Claude API and OpenAI-compatible models - there is
@@ -6,8 +6,13 @@
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { buildMcpServer, buildInstructions } from '../mcp/index.js';
+import { newVersionOf } from '../mcp/agentMirror.js';
 
-export const AGENT_TOOL_GROUPS = ['animation'];
+// animation: rig, pose, preview and save clips. mesh: SEE a mesh made of
+// several pieces (describe_mesh) and fix it (edit_mesh_parts, repair, pivot,
+// retopology...) - without it a model with a stand, props or separate parts
+// was read as one blob and the agent could not tell why a rig came out wrong.
+export const AGENT_TOOL_GROUPS = ['animation', 'mesh'];
 
 /**
  * Open an in-process tool session. Returns { tools, instructions, call, close }.
@@ -51,9 +56,8 @@ export function interpretToolResult(name, result) {
     }
   }
   let asset = null;
-  if (data && !result?.isError && data.assetId && data.sourceAssetId && data.assetId !== data.sourceAssetId) {
-    asset = { assetId: data.assetId, sourceAssetId: data.sourceAssetId, clip: data.clip || null, tool: name };
-  }
+  const version = result?.isError ? null : newVersionOf(data);
+  if (version) asset = { ...version, tool: name };
   return { images, data, text, asset, isError: Boolean(result?.isError) };
 }
 
@@ -69,6 +73,8 @@ export function summarizeToolResult(name, interpreted) {
     return notes.length ? notes.slice(0, 2).join(' ') : (d.clip ? `${d.clip}: no problems found` : 'preview');
   }
   if (name === 'save_animation') return `saved "${d.clip}" (${d.duration}s) as version ${d.assetId}`;
-  if (d.assetId && d.sourceAssetId) return `new version ${d.assetId}`;
+  if (name === 'describe_mesh') return `${d.parts?.length || 0} part(s) by ${d.by}${d.hints?.length ? `; ${d.hints[0].slice(0, 120)}` : ''}`;
+  const version = newVersionOf(d);
+  if (version) return `new version ${version.assetId}`;
   return '';
 }

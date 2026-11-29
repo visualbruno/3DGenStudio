@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
 import { toolHandler, createProgressReporter, withAssetUrls, findProjectAsset } from '../client.js';
+import { runShapeRigTask } from '../../animation/shapeRig.js';
 
 // Local mesh services behind the Node proxy. auto_uv/auto_retopo/repair/
 // convert_fbx/collision/bake run on the Python mesh-tools service (:8200),
@@ -305,7 +306,38 @@ async function runMeshOperation(api, notifyMutation, args, extra) {
 
   notifyMutation(projectId);
   await reportProgress(100, 100, 'Done');
-  return { operation, stats, savedAsset: withAssetUrls(api, savedAsset) };
+  const savedId = savedAsset?.asset?.id ?? savedAsset?.id;
+  return {
+    operation,
+    stats,
+    savedAsset: withAssetUrls(api, savedAsset),
+    ...(savedId && savedId !== asset.id ? { version: { assetId: savedId, sourceAssetId: asset.id } } : {})
+  };
+}
+
+// The asset's rig profile (labels/facing corrections), when it has one.
+async function readRigProfile(api, assetId) {
+  try {
+    const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
+    const meta = typeof record?.metadata === 'string' ? JSON.parse(record.metadata || '{}') : (record?.metadata || {});
+    return meta?.rigProfile || null;
+  } catch {
+    return null;
+  }
+}
+
+function imageAndJson(png, payload) {
+  return {
+    content: [
+      ...(png ? [{ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }] : []),
+      { type: 'text', text: JSON.stringify(payload, null, 2) }
+    ]
+  };
+}
+
+function errorResult(err) {
+  const cause = err?.cause ? ` (${err.cause.code || err.cause.message || err.cause})` : '';
+  return { isError: true, content: [{ type: 'text', text: `${String(err?.message || err)}${cause}` }] };
 }
 
 export function registerMeshToolTools(server, { api, notifyMutation }) {
@@ -435,7 +467,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     const saved = await saveMeshVersion(api, target.asset, buffer, { saveMode, name });
     notifyMutation();
 
+    const savedId = saved?.asset?.id ?? saved?.id;
     return {
+      ...(savedId && savedId !== target.asset.id ? { version: { assetId: savedId, sourceAssetId: target.asset.id } } : {}),
       assetId: target.asset.id,
       assetName: saved?.asset?.name || target.asset.name,
       sourceAssetId: source.asset.id,
@@ -706,4 +740,114 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     const { buffer, fileName: storedName } = await loadMeshAsset(api, projectId, assetId);
     return writeFilesToFolder(api, folder, [{ buffer, name: fileName || storedName }]);
   }));
+
+  // ---- parts: read and edit a mesh made of several pieces ------------------------------
+
+  const partsReading = {
+    by: z.enum(['auto', 'node', 'island']).optional().describe('What a part is: "node" = the file\'s named objects, "island" = connected pieces of the surface; '
+      + '"auto" (default) = nodes when the file has several, else islands. Use the SAME value in every call that addresses parts by number.'),
+    minPart: z.number().min(0).max(0.2).optional().describe('Islands smaller than this share of the surface are specks that follow the part they touch (default 0.002).')
+  };
+  const readingOf = ({ by, minPart }) => ({ ...(by ? { by } : {}), ...(minPart !== undefined ? { minPart } : {}) });
+
+  server.registerTool('describe_mesh', {
+    title: 'See a mesh as its parts',
+    description: 'READ a mesh made of several pieces before rigging, animating or editing it: every part (a named object of the file, or a connected island of '
+      + 'the surface) in its own colour with its NUMBER on it, from 4 views, plus a table - name, material, triangles, share of the surface, centre and size '
+      + '(model units, Y up), which parts it touches, how much of it is visible from outside (~0 = hidden inside another part: teeth, eyes, a body under '
+      + 'armour), floating (touches nothing), base (a flat stand or ground plate under the model), and on a rigged mesh the bones that move it. '
+      + 'Hints name the usual problems: a stand that would be rigged as a limb, floating debris, props split across several bones. '
+      + 'Part numbers are what edit_mesh_parts, build_rig (parts), rebind_weights (mode "parts") and rig_rigid_parts (method "parts") take. Read-only.',
+    inputSchema: {
+      ...meshTarget,
+      ...partsReading,
+      highlight: z.array(z.number().int()).optional().describe('Only colour and number these parts (the rest grey) - to check a few parts on a busy mesh.')
+    },
+    annotations: { readOnlyHint: true }
+  }, async (args, extra) => {
+    try {
+      const { projectId, assetId, highlight } = args;
+      const reportProgress = createProgressReporter(extra);
+      const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
+      await reportProgress(20, 100, 'Reading the parts');
+      const profile = await readRigProfile(api, asset.id);
+      const d = await runShapeRigTask('describe', { buffer, reading: readingOf(args), profile, highlight });
+      return imageAndJson(d.png, {
+        assetId: asset.id,
+        assetName: asset.name,
+        by: d.by,
+        triangles: d.triangles,
+        size: d.size,
+        parts: d.parts,
+        ...(d.specks ? { specks: d.specks } : {}),
+        hints: d.hints,
+        next: d.parts.length > 1
+          ? 'Fix the mesh with edit_mesh_parts (delete a stand or debris, move a part into place, separate a prop), or pass these part numbers to build_rig / rebind_weights parts {"<id>": "<bone or chain>"} to make props follow one bone.'
+          : 'One part: analyze_shape shows its limbs, build_rig rigs it.'
+      });
+    } catch (err) {
+      return errorResult(err);
+    }
+  });
+
+  const vec3 = z.tuple([z.number(), z.number(), z.number()]);
+  server.registerTool('edit_mesh_parts', {
+    title: 'Edit a mesh by its parts',
+    description: 'Change a mesh part by part, in ONE call, and save a new version (materials, UVs, textures, skin weights and clips are kept): '
+      + 'delete parts (a stand, a ground plate, a stray piece), keep only some, remove debris specks, move / rotate / scale / mirror parts (world space, '
+      + 'model units, degrees; about each part\'s centre by default), give parts a node and a name of their own (separate), rename nodes. Operations apply '
+      + 'in that order. Part numbers come from describe_mesh with the same by/minPart. Returns the parts AFTER the edit with their image - they are '
+      + 'RENUMBERED (by area; separating can also switch an "auto" reading from islands to nodes), so read the new numbers before the next call. '
+      + 'On a rigged mesh, moved vertices keep their weights (they move in the rest pose); re-run rebind_weights if a moved part should follow other bones.',
+    inputSchema: {
+      ...meshTarget,
+      ...partsReading,
+      delete: z.array(z.number().int()).optional().describe('Parts to remove (their specks go with them).'),
+      keep: z.array(z.number().int()).optional().describe('Keep ONLY these parts; everything else is removed.'),
+      deleteSpecks: z.enum(['floating', 'all']).optional().describe('Remove debris: "floating" = specks touching nothing, "all" = every speck (island reading).'),
+      transform: z.array(z.object({
+        parts: z.array(z.number().int()).min(1),
+        translate: vec3.optional().describe('Move by [x, y, z] (model units, Y up).'),
+        rotate: vec3.optional().describe('Rotate by [x, y, z] degrees (XYZ order) about the pivot.'),
+        scale: z.union([z.number().positive(), vec3]).optional().describe('Uniform factor or [x, y, z].'),
+        mirror: z.enum(['x', 'y', 'z']).optional().describe('Mirror across the pivot on this axis.'),
+        pivot: z.union([z.enum(['centre', 'base']), vec3]).optional().describe('"centre" (default) of the parts\' box, "base" = bottom centre, or a point.')
+      })).optional().describe('Moves, applied in order (one part may appear in several).'),
+      separate: z.array(z.object({
+        parts: z.array(z.number().int()).min(1),
+        name: z.string().min(1)
+      })).optional().describe('Give these parts a node of their own, with this name (a prop to export or bind on its own).'),
+      rename: z.record(z.string(), z.string()).optional().describe('Node reading only: { "<partId>": "<new node name>" }.'),
+      ...saveFields
+    }
+  }, async (args, extra) => {
+    try {
+      const { projectId, assetId, saveMode = 'version', name } = args;
+      const ops = {};
+      for (const key of ['delete', 'keep', 'deleteSpecks', 'transform', 'separate', 'rename']) if (args[key] !== undefined) ops[key] = args[key];
+      if (!Object.keys(ops).length) throw new Error('Nothing to do: give at least one of delete, keep, deleteSpecks, transform, separate, rename.');
+      const reportProgress = createProgressReporter(extra);
+      const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
+      if (!/\.glb$/i.test(String(asset.filename || asset.filePath))) throw new Error('edit_mesh_parts edits GLB meshes.');
+      await reportProgress(20, 100, 'Editing the parts');
+      const profile = await readRigProfile(api, asset.id);
+      const result = await runShapeRigTask('edit', { buffer, reading: readingOf(args), ops, profile });
+      await reportProgress(80, 100, 'Saving');
+      const saved = await saveMeshVersion(api, asset, result.buffer, { saveMode, name: name || `${asset.name || 'Mesh'} (parts edited)` });
+      const savedId = saved?.asset?.id ?? saved?.id ?? asset.id;
+      notifyMutation(projectId);
+      const after = result.after;
+      return imageAndJson(after.png, {
+        sourceAssetId: asset.id,
+        assetId: savedId,
+        ...(savedId !== asset.id ? { version: { assetId: savedId, sourceAssetId: asset.id } } : {}),
+        done: result.report,
+        after: { by: after.by, triangles: after.triangles, size: after.size, parts: after.parts, ...(after.specks ? { specks: after.specks } : {}) },
+        hints: after.hints,
+        next: `Parts are renumbered: use the numbers above with asset ${savedId}.`
+      });
+    } catch (err) {
+      return errorResult(err);
+    }
+  });
 }

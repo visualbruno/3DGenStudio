@@ -11,6 +11,7 @@ import { renameBones, namingScheme, addBone, splitBone, smoothWeights, rebuildWe
 import { deformationTest } from '../../animation/inspect.js';
 import { readStaticMesh, soupGlb, islandLabels, labelsFromSegmentation, planRigidRig, buildRigidRig, describePlan } from '../../animation/rigid.js';
 import { runShapeRigTask, stripSkin } from '../../animation/shapeRig.js';
+import { readMeshSoup, computeParts, checkPartIds } from '../../animation/meshParts.js';
 import * as THREE from 'three';
 
 // "Animate with AI": let an agent animate ANY rigged mesh - robots, monsters,
@@ -136,6 +137,14 @@ const LOCATE = {
   projectId: z.number().int(),
   assetId: z.number().int().describe('Rigged mesh asset id (a mesh version id works too).')
 };
+
+// Part numbers from describe_mesh: the same reading options must be passed
+// wherever parts are addressed, or the numbers mean other pieces.
+const PARTS_READING = {
+  partsBy: z.enum(['auto', 'node', 'island']).optional().describe('How describe_mesh read the parts (its `by`; default auto).'),
+  partsMinPart: z.number().min(0).max(0.2).optional().describe('describe_mesh minPart, if you changed it.')
+};
+const partsReadingOf = ({ partsBy, partsMinPart }) => ({ ...(partsBy ? { by: partsBy } : {}), ...(partsMinPart !== undefined ? { minPart: partsMinPart } : {}) });
 
 async function loadRigged(api, projectId, assetId) {
   const asset = await findProjectAsset(api, projectId, assetId);
@@ -301,7 +310,7 @@ const SHAPE = {
 // build_rig right after analyze_shape (or a corrected re-build) skips it.
 const shapeSkeletonCache = new Map();
 
-async function loadShape(api, projectId, assetId, { replace = true, resolution } = {}) {
+async function loadShape(api, projectId, assetId, { replace = true, resolution, exclude = [], reading = {} } = {}) {
   const asset = await findProjectAsset(api, projectId, assetId);
   const file = asset.filename || asset.filePath;
   if (!/\.glb$/i.test(String(file))) throw new Error(`Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; shape rigging reads GLB meshes.`);
@@ -320,12 +329,17 @@ async function loadShape(api, projectId, assetId, { replace = true, resolution }
     }
     buffer = stripSkin(buffer);
   }
-  const key = `${file}|${resolution || 160}`;
+  const without = [...new Set(exclude)].sort((a, b) => a - b);
+  const key = `${file}|${resolution || 160}|${without.join(',')}|${JSON.stringify(reading)}`;
   let payload = shapeSkeletonCache.get(key);
   if (!payload) {
-    const mesh = readStaticMesh(buffer);
+    // Parts left out (props, a stand, debris) are not part of the BODY the
+    // skeleton is read from; build_rig still skins or binds them afterwards.
+    const soup = without.length
+      ? (await runShapeRigTask('partsMask', { buffer, reading, exclude: without })).glb
+      : soupGlb(readStaticMesh(buffer));
     const form = new FormData();
-    form.append('meshFile', new Blob([soupGlb(mesh)], { type: 'model/gltf-binary' }), 'shape.glb');
+    form.append('meshFile', new Blob([soup], { type: 'model/gltf-binary' }), 'shape.glb');
     form.append('options', JSON.stringify(resolution ? { resolution } : {}));
     payload = await api.apiForm('POST', '/meshes/shape-skeleton', form);
     shapeSkeletonCache.set(key, payload);
@@ -356,37 +370,9 @@ function compactBranches(table, size) {
   };
 }
 
-export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRunId }) {
-  // When an in-app "Animate with AI" run drives these tools through a CLI
-  // agent (Claude Code over HTTP, Codex over stdio), mirror what the user
-  // should SEE - preview images and new versions - into that run's stream.
-  // Best effort: a failed mirror never fails the tool.
-  const mirror = (payload) => {
-    if (!agentRunId) return;
-    api.apiJson('POST', `/agent/runs/${agentRunId}/artifacts`, { body: payload }).catch(() => {});
-  };
-  const server = {
-    registerTool(name, def, handler) {
-      return mcpServer.registerTool(name, def, async (args, extra) => {
-        const result = await handler(args, extra);
-        if (agentRunId && result && !result.isError) {
-          for (const block of result.content || []) {
-            if (block.type === 'image') mirror({ type: 'image', tool: name, data: block.data, mimeType: block.mimeType });
-            else if (block.type === 'text') {
-              try {
-                const data = JSON.parse(block.text);
-                if (data?.assetId && data?.sourceAssetId && data.assetId !== data.sourceAssetId) {
-                  mirror({ type: 'asset', tool: name, assetId: data.assetId, sourceAssetId: data.sourceAssetId, clip: data.clip || null });
-                }
-              } catch { /* not JSON */ }
-            }
-          }
-        }
-        return result;
-      });
-    }
-  };
-
+// Previews and new versions reach an in-app agent run's stream through
+// mcp/agentMirror.js, which wraps every tool group alike.
+export function registerAnimationTools(server, { api, notifyMutation }) {
   server.registerTool('describe_rig', {
     title: 'Describe a rig as a body',
     description: 'Read a rigged mesh as a BODY you can animate: its body plan (quadruped, 8-legged, winged...), facing (forward/up/left axes), size, and CHAINS - '
@@ -473,20 +459,25 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
     title: 'Rig a robot / mechanical mesh by its parts',
     description: 'Build a skeleton for an UNRIGGED mesh made of rigid parts (robots, mechs, turrets, vehicles, armour) - no GPU, no learned weights: every '
       + 'vertex belongs to one part, joints sit where parts touch, the biggest part is the root, each part hangs from the neighbour it touches most. '
+      + 'method "parts" uses describe_mesh\'s parts and numbers (named objects or islands) - with join [[ids]] for pieces that must move as ONE '
+      + '(a forearm modelled as three plates); reparent and names then take those numbers too. '
       + 'method "islands" uses the mesh\'s separate pieces (how robots are usually modelled; specks under minPart join the part they sit on). '
       + 'method "segment" splits a FUSED mesh with Smart Segmentation (needs the Python mesh-tools service) into `parts` pieces. '
       + 'Returns the part tree (id, parent, size share, pivot) so you can check it; fix wrong parents with reparent {childId: parentId} and run again. '
-      + 'Then describe_rig labels it like any rig. For organic creatures use auto_rig_mesh instead. Saves a new version.',
+      + 'Then describe_rig labels it like any rig. For organic creatures use build_rig instead. Saves a new version.',
     inputSchema: {
       ...LOCATE,
-      method: z.enum(['islands', 'segment']).default('islands').optional(),
+      method: z.enum(['islands', 'segment', 'parts']).default('islands').optional(),
       parts: z.number().int().min(2).max(64).optional().describe('segment: how many parts (default: the segmenter\'s suggestion).'),
-      minPart: z.number().min(0).max(0.2).optional().describe('Pieces smaller than this share of the surface join their neighbour (default 0.01).'),
+      join: z.array(z.array(z.number().int()).min(2)).optional().describe('parts: describe_mesh parts that move as one rigid piece, e.g. [[3, 7, 8]]. A joined piece takes its first number.'),
+      ...PARTS_READING,
+      minPart: z.number().min(0).max(0.2).optional().describe('Pieces smaller than this share of the surface join their neighbour (default 0.01; method "parts": 0 - every part is kept).'),
       reparent: z.record(z.string(), z.number().int()).optional().describe('Corrections from a previous run: { "<partId>": <parentPartId> }.'),
       names: z.record(z.string(), z.string()).optional().describe('Bone names per part id, e.g. {"0": "body", "3": "arm_upper_L"} (default body / part_<id>).'),
       ...SAVE
     }
-  }, guarded(async ({ projectId, assetId, method = 'islands', parts, minPart = 0.01, reparent, names, saveMode = 'version', name }, extra) => {
+  }, guarded(async ({ projectId, assetId, method = 'islands', parts, join, partsBy, partsMinPart, minPart, reparent, names, saveMode = 'version', name }, extra) => {
+    if (minPart === undefined) minPart = method === 'parts' ? 0 : 0.01;
     const reportProgress = createProgressReporter(extra);
     const asset = await findProjectAsset(api, projectId, assetId);
     const file = asset.filename || asset.filePath;
@@ -520,8 +511,33 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
         labels = labelsFromSegmentation(seg, k);
       }
       segmentNote = { partsRequested: want, segmentLevel: k, significantParts: significant(labels), suggestedParts: done.suggestedParts ?? null };
+    } else if (method === 'parts') {
+      const info = computeParts(readMeshSoup(buffer), partsReadingOf({ partsBy, partsMinPart }));
+      if (info.partOfTri.length !== mesh.triCount) throw new Error('The part reading and the mesh disagree on the triangle count.');
+      const groupOf = new Map();
+      for (const group of join || []) {
+        checkPartIds(info, group);
+        for (const id of group) groupOf.set(id, group[0]);
+      }
+      labels = Int32Array.from(info.partOfTri, id => groupOf.get(id) ?? id);
     } else {
       labels = islandLabels(mesh);
+    }
+    // planRigidRig numbers parts by first appearance; with method "parts" the
+    // agent speaks describe_mesh numbers, so translate both ways.
+    let toPlan = null;
+    let fromPlan = null;
+    if (method === 'parts') {
+      fromPlan = [];
+      const seen = new Set();
+      for (const l of labels) if (!seen.has(l)) { seen.add(l); fromPlan.push(l); }
+      toPlan = new Map(fromPlan.map((l, i) => [l, i]));
+      const mapId = (k) => {
+        if (!toPlan.has(Number(k))) throw new Error(`Part ${k} is not a rigid piece here (joined into another, or no such part).`);
+        return toPlan.get(Number(k));
+      };
+      if (reparent) reparent = Object.fromEntries(Object.entries(reparent).map(([c, p]) => [mapId(c), mapId(p)]));
+      if (names) names = Object.fromEntries(Object.entries(names).map(([k2, v]) => [mapId(k2), v]));
     }
     await reportProgress(50, 100, 'Building the part tree');
     const plan = planRigidRig(mesh, labels, { minPart, reparent: reparent || {} });
@@ -530,18 +546,25 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
         ? 'The mesh is one piece, so there are no parts to hinge. Use method "segment" (Smart Segmentation) to split it, or auto_rig_mesh for an organic shape.'
         : 'Segmentation produced a single part - ask for more parts.');
     }
-    const partNames = names ? Object.fromEntries(Object.entries(names).map(([k2, v]) => [Number(k2), v])) : null;
+    let partNames = names ? Object.fromEntries(Object.entries(names).map(([k2, v]) => [Number(k2), v])) : null;
+    if (fromPlan) {
+      // Default bone names carry the describe_mesh number (part_7 = part 7).
+      partNames = Object.fromEntries(plan.parts.map(p => [p.id, partNames?.[p.id] ?? (p.parent < 0 ? 'body' : `part_${fromPlan[p.id]}`)]));
+    }
     const built = buildRigidRig(mesh, plan, { names: partNames });
     await reportProgress(80, 100, 'Saving');
     const saved = await saveVersion(api, asset, built.buffer, { saveMode, name });
     notifyMutation(projectId);
+    const tree = describePlan(plan).map(row => (fromPlan
+      ? { ...row, part: fromPlan[row.part] ?? row.part, parent: row.parent >= 0 ? (fromPlan[row.parent] ?? row.parent) : row.parent }
+      : row));
     return textResult({
       sourceAssetId: asset.id,
       assetId: saved?.id ?? saved?.asset?.id ?? asset.id,
       method,
       ...(segmentNote ? { segmentation: segmentNote } : {}),
-      parts: describePlan(plan),
-      joints: built.joints,
+      parts: tree,
+      joints: fromPlan ? built.joints.map(j => ({ ...j, part: fromPlan[j.part] ?? j.part })) : built.joints,
       next: 'describe_rig to see how it reads as a body; reparent / names and run again to correct the tree.'
     });
   }));
@@ -593,14 +616,24 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
       template: z.enum(['auto', 'humanoid', 'creature']).optional().describe('auto (default): humanoid when the body reads as an upright biped with arms, else creature.'),
       naming: z.enum(['auto', 'semantic', 'mixamo']).optional().describe('auto (default): Mixamo names for humanoids (retargeting, engine humanoid setup), else chain-based names (leg_1_L_2, tail_3).'),
       replace: z.boolean().optional().describe('The mesh already has a skeleton: throw it away (and its clips) and rig again from the shape.'),
+      parts: z.record(z.string(), z.string()).optional().describe(
+        'For a mesh made of several pieces (describe_mesh numbers): what each listed part is. "exclude" = not part of the body the skeleton is read from '
+        + '(a prop, a cape, a stand you keep), still skinned to the nearest bones; "rigid" = excluded AND moved as one solid piece by the bone that holds '
+        + 'it most; a bone name or a chain label ("arm_R", "head", "RightHand") = excluded and held by that bone (a chain means the bone it holds things '
+        + 'with: the hand of an arm, the foot of a leg). E.g. {"3": "arm_R", "5": "head", "6": "rigid"} for a sword, a helmet and a shoulder plate. '
+        + 'Parts you do not list are read as body.'),
+      ...PARTS_READING,
       ...SAVE
     }
-  }, guarded(async ({ projectId, assetId, forward, branches, only, body, resolution, template, naming, replace = false, saveMode, name }, extra) => {
+  }, guarded(async ({ projectId, assetId, forward, branches, only, body, resolution, template, naming, replace = false, parts, partsBy, partsMinPart, saveMode, name }, extra) => {
     const reportProgress = createProgressReporter(extra);
     await reportProgress(5, 100, 'Measuring the shape skeleton');
-    const { asset, buffer, payload, rigged } = await loadShape(api, projectId, assetId, { replace, resolution });
+    const reading = partsReadingOf({ partsBy, partsMinPart });
+    const exclude = Object.keys(parts || {}).map(Number);
+    if (exclude.some(n => !Number.isInteger(n))) throw new Error('parts keys are part numbers from describe_mesh, e.g. {"3": "arm_R"}.');
+    const { asset, buffer, payload, rigged } = await loadShape(api, projectId, assetId, { replace, resolution, exclude, reading });
     await reportProgress(40, 100, 'Placing joints and binding weights');
-    const built = await runShapeRigTask('build', { buffer, payload, options: { forward, branches, only, body, template, naming } });
+    const built = await runShapeRigTask('build', { buffer, payload, options: { forward, branches, only, body, template, naming }, ...(parts ? { parts, reading } : {}) });
     await reportProgress(80, 100, 'Saving');
     const saved = await saveVersion(api, asset, built.buffer, { saveMode, name: name || `${asset.name || 'Mesh'} (rigged)` });
     const savedId = saved?.id ?? saved?.asset?.id ?? asset.id;
@@ -627,6 +660,7 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
         .map(i => ({ severity: i.severity, check: i.check, message: i.message })),
       jointsBendTested: report.stats.jointsBendTested ?? 0,
       weights: built.weights,
+      ...(built.partsBound ? { partsBound: built.partsBound } : {}),
       ...(built.notes.length ? { notes: built.notes } : {}),
       next: 'Check the image: every limb its own colour, joints inside the body. Wrong label or a missing limb -> build_rig again on the SAME source asset '
         + `(${asset.id}) with branches {...}${rigged ? ' and replace:true' : ''}. Then describe_rig / preview_animation on asset ${savedId}.`
@@ -720,24 +754,36 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
     description: 'Repair the skin weights while keeping the skeleton. mode "smooth" blurs the existing weights over the surface (fixes the pinching/stretching that '
       + 'the inspect_rig deformation test reports; pass bones to limit it). mode "rebuild" recomputes every weight from the bones: each vertex goes to the nearest bones '
       + 'it can see, never to a limb on the other side of the body, then smoothed - use it when weights leak across the body or after add_bone/split_bone. '
+      + 'mode "parts" binds whole PARTS (describe_mesh numbers) rigidly to one bone each - a sword to the hand, a helmet to the head, eyes, armour plates - '
+      + 'so they move as solid pieces instead of bending with the body. '
       + 'No GPU or service needed. Returns the deformation test before and after. Saves a new version.',
     inputSchema: {
       ...LOCATE,
-      mode: z.enum(['smooth', 'rebuild']),
+      mode: z.enum(['smooth', 'rebuild', 'parts']),
+      parts: z.record(z.string(), z.string()).optional().describe('parts: { "<partId>": "auto" | bone | chain label }. "auto" = the bone that moves most of it now; '
+        + 'a chain label = the bone that chain holds things with (an arm -> its hand).'),
+      ...PARTS_READING,
       bones: z.array(z.string()).optional().describe('smooth: only vertices these bones touch.'),
       iterations: z.number().int().min(1).max(20).optional().describe('Smoothing passes (smooth default 3, rebuild default 12).'),
       strength: z.number().min(0.05).max(1).optional().describe('smooth: how far each pass blends toward the neighbours (default 0.5).'),
       exclude: z.array(z.string()).optional().describe('rebuild: bones that must get no weight (helpers, end markers).'),
       ...SAVE
     }
-  }, guarded(async ({ projectId, assetId, mode, bones, iterations, strength, exclude, saveMode, name }, extra) => {
+  }, guarded(async ({ projectId, assetId, mode, parts, partsBy, partsMinPart, bones, iterations, strength, exclude, saveMode, name }, extra) => {
     const reportProgress = createProgressReporter(extra);
     const loaded = await loadRigged(api, projectId, assetId);
     const before = deformationSummary(loaded.rig, loaded.description);
-    await reportProgress(20, 100, mode === 'rebuild' ? 'Rebuilding weights' : 'Smoothing weights');
-    const result = mode === 'smooth'
-      ? smoothWeights(loaded.buffer, { iterations: iterations ?? 3, strength: strength ?? 0.5, bones: bones && bones.length ? bones : null })
-      : rebuildWeights(loaded.buffer, { smoothing: iterations ?? 12, exclude: exclude || [], description: loaded.description });
+    await reportProgress(20, 100, { rebuild: 'Rebuilding weights', parts: 'Binding parts' }[mode] || 'Smoothing weights');
+    let result;
+    if (mode === 'parts') {
+      if (!parts || !Object.keys(parts).length) throw new Error('mode "parts" needs parts {"<partId>": "<bone, chain or auto>"} - the numbers from describe_mesh.');
+      const bound = await runShapeRigTask('bindParts', { buffer: loaded.buffer, reading: partsReadingOf({ partsBy, partsMinPart }), assign: parts, profile: loaded.profile });
+      result = { buffer: bound.buffer, skipped: bound.skipped, bound: bound.bound };
+    } else if (mode === 'smooth') {
+      result = smoothWeights(loaded.buffer, { iterations: iterations ?? 3, strength: strength ?? 0.5, bones: bones && bones.length ? bones : null });
+    } else {
+      result = rebuildWeights(loaded.buffer, { smoothing: iterations ?? 12, exclude: exclude || [], description: loaded.description });
+    }
     const reopened = openRig(result.buffer, loaded.profile);
     const after = deformationSummary(reopened.rig, reopened.description);
     const leaks = inspectRig(reopened.rig, reopened.description, { deformation: false }).issues.filter(i => i.check === 'weights').map(i => i.message);
@@ -748,6 +794,7 @@ export function registerAnimationTools(mcpServer, { api, notifyMutation, agentRu
       deformationBefore: before,
       deformationAfter: after,
       weightIssuesAfter: leaks,
+      ...(result.bound ? { bound: result.bound } : {}),
       ...(result.note ? { note: result.note } : {}),
       ...(result.skipped?.length ? { untouchedPrimitives: result.skipped } : {})
     });

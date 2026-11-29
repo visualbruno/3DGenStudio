@@ -6,8 +6,8 @@
 // app. Tools call the running backend over loopback HTTP (see client.js).
 //
 // Context cost: a client injects the WHOLE tool catalog into the model's system
-// prompt on every request, before it reads the user's message. The full 112-tool
-// catalog is ~201 KB of JSON (~56k tokens) plus ~5 KB of instructions. Clients
+// prompt on every request, before it reads the user's message. The full 116-tool
+// catalog is ~216 KB of JSON (~60k tokens) plus ~15 KB of instructions. Clients
 // that load tool schemas lazily pay almost nothing; the rest pay it per session.
 // For those, TOOL_GROUPS below lets a client load only the groups it needs —
 // see resolveGroups(). Instructions are assembled to match (buildInstructions),
@@ -31,6 +31,7 @@ import { registerTreeTools } from './tools/tree.js';
 import { registerVfxTools } from './tools/vfx.js';
 import { registerBuildingTools } from './tools/building.js';
 import { registerAnimationTools } from './tools/animation.js';
+import { mirroringServer } from './agentMirror.js';
 
 function readAppVersion() {
   try {
@@ -50,14 +51,14 @@ const TOOL_GROUPS = {
   projects: { register: registerProjectTools, cost: 4209 },
   cards: { register: registerCardTools, cost: 5960 },
   graph: { register: registerGraphTools, cost: 5274 },
-  batch: { register: registerBatchTools, cost: 13720 },
+  batch: { register: registerBatchTools, cost: 14213 },
   workflows: { register: registerWorkflowTools, cost: 10172 },
   actions: { register: registerActionTools, cost: 23354 },
-  mesh: { register: registerMeshToolTools, cost: 44288 },
+  mesh: { register: registerMeshToolTools, cost: 50878 },
   tree: { register: registerTreeTools, cost: 12476 },
   vfx: { register: registerVfxTools, cost: 11746 },
   building: { register: registerBuildingTools, cost: 12508 },
-  animation: { register: registerAnimationTools, cost: 46984 },
+  animation: { register: registerAnimationTools, cost: 49543 },
   assets: { register: registerAssetTools, cost: 14093 },
   settings: { register: registerSettingsTools, cost: 1688 }
 };
@@ -172,6 +173,14 @@ const INSTRUCTION_BLOCKS = [
   },
   {
     groups: ['mesh'],
+    text: '- Meshes made of several pieces: describe_mesh numbers every PART - the file\'s named objects, or the connected islands of a generated mesh (specks follow the part they touch) - in an image, with what each touches, whether it floats, hides inside another part or sits flat under the model (a stand), and on a rigged mesh the bones that move it. edit_mesh_parts then deletes, keeps, moves / rotates / scales / mirrors, separates or renames parts in ONE call and returns the parts renumbered. Numbers depend on the reading (by / minPart): pass the same values wherever you use them.'
+  },
+  {
+    groups: ['mesh', 'animation'],
+    text: '- Rigging a mesh made of pieces: describe_mesh first. A stand or debris would be rigged as a limb - delete it (edit_mesh_parts). Props, weapons, helmets, eyes and armour should move as ONE piece with one bone: build_rig parts {"<id>": "arm_R" | "head" | "<bone>" | "rigid" | "exclude"} leaves them out of the body reading and binds them, rebind_weights mode "parts" does the binding on a mesh that is already rigged, and rig_rigid_parts method "parts" (with join) rigs a robot by the same numbers.'
+  },
+  {
+    groups: ['mesh'],
     text: '- Simplification caveat: gltfpack (optimize_mesh, generate_lods) will not collapse vertices on a UV seam, so a textured mesh can barely reduce until allow_seam_breaking is on. Always read stats.achieved_ratio and stats.seam_limited instead of assuming the requested ratio was met.'
   },
   {
@@ -247,7 +256,8 @@ export function buildMcpServer({ baseUrl, notifyMutation, groups, agentRunId } =
     agentRunId: runId && /^[A-Za-z0-9_-]{6,64}$/.test(runId) ? runId : null
   };
 
-  for (const name of selected) TOOL_GROUPS[name].register(server, ctx);
+  const target = mirroringServer(server, api, ctx.agentRunId);
+  for (const name of selected) TOOL_GROUPS[name].register(target, ctx);
 
   return server;
 }

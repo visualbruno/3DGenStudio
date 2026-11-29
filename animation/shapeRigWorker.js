@@ -12,6 +12,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { analyzeShapeMesh, branchTable, buildShapeRig, renderShapeAnalysis } from './shapeRig.js';
 import { openRig, renderRigViews, inspectRig } from './index.js';
 import { restJointWorlds } from './gltfRig.js';
+import { readMeshSoup, computeParts, describeParts, editParts, resolvePartBones, checkPartIds } from './meshParts.js';
+import { bindRigid } from './rigEdit.js';
+import { readStaticMesh, soupGlb } from './rigid.js';
 
 const toBuffer = bytes => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -30,8 +33,23 @@ function analyze({ buffer, payload, options, numberAll }) {
   };
 }
 
-function build({ buffer, payload, options }) {
-  const built = buildShapeRig(toBuffer(buffer), payload, options);
+// Parts bound to ONE bone after the build: { id: "rigid" | "auto" | bone | chain }.
+// ("exclude" parts are only left out of the shape reading.)
+function bindBuiltParts(source, built, parts, reading) {
+  const assign = Object.fromEntries(Object.entries(parts || {}).filter(([, v]) => v && v !== 'exclude'));
+  if (!Object.keys(assign).length) return null;
+  const soup = readMeshSoup(source);
+  const info = computeParts(soup, reading || {});
+  const groups = resolvePartBones(soup, info, assign, openRig(built.buffer, built.profile));
+  const result = bindRigid(built.buffer, groups, soup.ranges);
+  built.buffer = result.buffer;
+  return result.bound;
+}
+
+function build({ buffer, payload, options, parts, reading }) {
+  const source = toBuffer(buffer);
+  const built = buildShapeRig(source, payload, options);
+  const partsBound = parts ? bindBuiltParts(source, built, parts, reading) : null;
   const { rig, description } = openRig(built.buffer, built.profile);
   const report = inspectRig(rig, description, { deformation: true });
   // Name the two ends of the body on the image: a head on the tail is the
@@ -55,12 +73,63 @@ function build({ buffer, payload, options }) {
     png: rendered.png,
     legend: rendered.legend,
     report: { verdict: report.verdict, issues: report.issues, stats: report.stats },
-    description: { bodyPlan: description.bodyPlan, forward: description.frame.forward }
+    description: { bodyPlan: description.bodyPlan, forward: description.frame.forward },
+    ...(partsBound ? { partsBound } : {})
   };
 }
 
+// The shape soup WITHOUT some parts, for the shape skeleton (build_rig parts).
+function partsMask({ buffer, reading, exclude }) {
+  const source = toBuffer(buffer);
+  const soup = readMeshSoup(source);
+  const info = computeParts(soup, reading || {});
+  checkPartIds(info, exclude);
+  const drop = new Set(exclude);
+  const mesh = readStaticMesh(source);
+  if (mesh.triCount !== soup.triCount) throw new Error('The part reading and the shape reading disagree on the triangle count.');
+  const kept = [];
+  for (let t = 0; t < soup.triCount; t += 1) if (!drop.has(info.partOfTri[t])) kept.push(t);
+  if (kept.length < 0.05 * soup.triCount) throw new Error('Leaving those parts out leaves almost nothing to read as a body.');
+  const indices = new Uint32Array(kept.length * 3);
+  kept.forEach((t, i) => {
+    indices[i * 3] = mesh.indices[t * 3]; indices[i * 3 + 1] = mesh.indices[t * 3 + 1]; indices[i * 3 + 2] = mesh.indices[t * 3 + 2];
+  });
+  return { glb: soupGlb({ ...mesh, indices, triCount: kept.length }) };
+}
+
+function rigOf(buffer, profile) {
+  try { return openRig(buffer, profile || null); } catch { return null; }
+}
+
+function describe({ buffer, reading, profile, highlight }) {
+  const source = toBuffer(buffer);
+  const opened = rigOf(source, profile);
+  return describeParts(source, { ...(reading || {}), rig: opened, frame: opened?.description.frame.vectors || null, highlight });
+}
+
+function edit({ buffer, reading, ops, profile }) {
+  const { buffer: out, report } = editParts(toBuffer(buffer), reading || {}, ops || {});
+  const opened = rigOf(out, profile);
+  // The parts AFTER the edit, renumbered: what the next call has to address.
+  const after = describeParts(out, { ...(reading || {}), rig: opened, frame: opened?.description.frame.vectors || null });
+  return { buffer: out, report, after };
+}
+
+function bindParts({ buffer, reading, assign, profile }) {
+  const source = toBuffer(buffer);
+  const soup = readMeshSoup(source);
+  const info = computeParts(soup, reading || {});
+  const groups = resolvePartBones(soup, info, assign, openRig(source, profile || null));
+  const result = bindRigid(source, groups, soup.ranges);
+  return { buffer: result.buffer, bound: result.bound, skipped: result.skipped };
+}
+
+const TASKS = { build, analyze, partsMask, describe, edit, bindParts };
+
 try {
-  const result = workerData.task === 'build' ? build(workerData) : analyze(workerData);
+  const run = TASKS[workerData.task];
+  if (!run) throw new Error(`Unknown rigging task "${workerData.task}".`);
+  const result = run(workerData);
   parentPort.postMessage({ type: 'done', result });
 } catch (err) {
   parentPort.postMessage({ type: 'error', message: err?.message || String(err) });

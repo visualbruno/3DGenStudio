@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { launch, killTree, runDirectory } from '../executable.js';
-import { summarizeToolResult, interpretToolResult } from '../tools.js';
+import { summarizeToolResult, interpretToolResult, AGENT_TOOL_GROUPS } from '../tools.js';
 
 const PREFIX = 'mcp__genstudio__';
 
@@ -35,7 +35,7 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
     mcpServers: {
       genstudio: {
         type: 'http',
-        url: `${baseUrl.replace(/\/+$/, '')}/mcp?tools=animation`,
+        url: `${baseUrl.replace(/\/+$/, '')}/mcp?tools=${AGENT_TOOL_GROUPS.join(',')}`,
         headers: { 'x-genstudio-agent-run': runId }
       }
     }
