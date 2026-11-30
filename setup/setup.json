@@ -715,7 +715,22 @@
 					"Outputs": [
 						{ "Node": "71", "Name": "Save Image", "Type": "Image" }
 					]
-				}				
+				},
+				{
+					"Name": "Gen Transparent Image with Flux2Klein9B",
+					"File": "setup/Gen Transparent Image with Flux2Klein9B.json",
+					"Inputs": [
+						{ "Node": "2", "Input": "text",  "Name": "Prompt", "Type": "String" },
+						{ "Node": "8",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+						{ "Node": "8",  "Input": "steps", "Name": "Steps",  "Type": "Number" },
+						{ "Node": "6",  "Input": "width", "Name": "Width",  "Type": "Number" },
+						{ "Node": "6",  "Input": "height", "Name": "Height",  "Type": "Number" },
+						{ "Node": "6",  "Input": "batch_size", "Name": "Number of Images to Generate",  "Type": "Number" }
+					],
+					"Outputs": [
+						{ "Node": "9", "Name": "Save Image", "Type": "Image" }
+					]
+				}
 			]
 		},
 		{
