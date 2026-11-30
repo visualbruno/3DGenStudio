@@ -203,7 +203,7 @@ import {
 } from '../utils/pbrMaterial'
 import { createZip } from '../utils/zipArchive'
 import { setGltfNormalMap } from '../utils/normalMapConvention'
-import { autoUv as runAutoUvService, autoRetopo as runAutoRetopoService, optimizeMesh as runOptimizeService, repairMesh as runRepairService, autoRig as runAutoRigService, inspectMesh as runInspectService, segmentMesh as runSegmentService, generateLods, defaultLodRatios, bakeMaps, ensureDesktopService, DEFAULT_AUTO_RIG_OPTIONS, DEFAULT_INSPECT_OPTIONS, DEFAULT_BAKE_OPTIONS, DEFAULT_AUTO_UV_OPTIONS, DEFAULT_SEGMENT_OPTIONS, DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_REPAIR_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS } from '../utils/meshTools'
+import { autoUv as runAutoUvService, autoRetopo as runAutoRetopoService, optimizeMesh as runOptimizeService, repairMesh as runRepairService, autoRig as runAutoRigService, inspectMesh as runInspectService, segmentMesh as runSegmentService, generateLods, defaultLodRatios, bakeMaps, ensureDesktopService, DEFAULT_AUTO_RIG_OPTIONS, DEFAULT_INSPECT_OPTIONS, DEFAULT_BAKE_OPTIONS, DEFAULT_AUTO_UV_OPTIONS, DEFAULT_SEGMENT_OPTIONS, DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_REPAIR_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS, describeUvPacking } from '../utils/meshTools'
 import {
   addSegmentMerge,
   applyBrushFaces,
@@ -5164,7 +5164,9 @@ export default function MeshEditorPage() {
         const t = stats?.tool || {}
         const rows = []
         if (t.n_charts != null) rows.push({ label: 'UV islands', value: t.n_charts })
-        if (t.fill_ratio != null) rows.push({ label: 'Atlas fill', value: `${(t.fill_ratio * 100).toFixed(0)}%` })
+        if (t.fill_ratio != null && t.uv_coverage == null) rows.push({ label: 'Atlas fill', value: `${(t.fill_ratio * 100).toFixed(0)}%` })
+        const packing = describeUvPacking(t)
+        if (packing) rows.push({ label: 'Packing', value: packing })
         if (t.flipped_triangles != null) rows.push({ label: 'Flipped tris', value: t.flipped_triangles })
         // Share of the used texture area painted by two triangles: folds and
         // islands crossing themselves, which a flip count cannot see.

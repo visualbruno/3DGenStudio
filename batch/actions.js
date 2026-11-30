@@ -321,6 +321,8 @@ const ACTION_DESCRIPTORS = {
         enums: [256, 512, 1024, 2048, 4096, 8192]
       },
       number('padding_texels', 'Padding (texels)', 4, 'Inter-island padding at the atlas resolution', { min: 0, max: 64, step: 1 }),
+      toggle('pack_shapes', 'Pack by shape', true, 'Pack islands by their real outline so they nest into each other (~10-15% more texels per island). Off = bounding boxes, faster'),
+      toggle('fill_space', 'Fill space', false, 'Let smaller islands grow (up to 2x) into the space the biggest leave free. Texel density then differs between islands; slower'),
       // Topology repair
       toggle('weld', 'Proximity weld', true, 'Weld coincident verts before unwrapping (stitches shattered shells)'),
       number('weld_tol_frac', 'Weld tolerance', 0.1, 'As a fraction of median edge length', { min: 0, max: 1, step: 0.01 }),

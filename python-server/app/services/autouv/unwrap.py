@@ -361,6 +361,8 @@ def unwrap(
     refine_ad_thresh: float = 1.32,
     resolution: int = 1024,
     padding_texels: int = 4,
+    pack_shapes: bool = True,
+    fill_space: bool = False,
     method: str = "auto",
     arap_iters: int = 4,
     weld: bool = True,
@@ -832,13 +834,15 @@ def unwrap(
         print(f"[param] {n_charts} charts in {t_param - t_seg:.2f}s")
 
     islands = _post.normalize_texel_density(islands, island_faces, island_area3d)
-    packed, fill = _pack.pack(
-        islands, resolution=resolution, padding_texels=padding_texels,
-        rotate=up_axis is None,
+    report("pack", 0.0)
+    packed, fill, pack_info = _pack.pack(
+        islands, island_faces, resolution=resolution, padding_texels=padding_texels,
+        rotate=up_axis is None, shapes=pack_shapes, fill_space=fill_space,
     )
     t_pack = time.time()
     if verbose:
-        print(f"[pack] fill={fill:.2%} in {t_pack - t_param:.2f}s")
+        print(f"[pack] {pack_info['method']} x{pack_info['scale_gain']:.3f} "
+              f"fill={fill:.2%} in {t_pack - t_param:.2f}s")
 
     # ---- assemble output mesh (duplicate vertices per chart for seam UVs) ----
     # The output is the INPUT mesh with UVs: every input face, in input order,
@@ -946,6 +950,12 @@ def unwrap(
         "components_before_weld": comps_before,
         "components_after_weld": comps_after,
         "fill_ratio": float(fill),
+        # which packer ran and the texel scale it won over box packing
+        # (fill_space: the smallest and biggest per-island gain)
+        "pack_method": pack_info["method"],
+        "pack_scale_gain": round(float(pack_info["scale_gain"]), 4),
+        "pack_scale_gain_max": round(float(pack_info["scale_gain_max"]), 4),
+        "fill_space": bool(fill_space),
         "flipped_triangles": total_flips,
         "mean_angle_distortion": float(np.average(
             angle_ds, weights=island_area3d)),

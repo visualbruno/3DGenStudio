@@ -150,6 +150,8 @@ async function unwrapUvs(api, buffer, fileName, options, onProgress) {
     stats: {
       charts: tool.n_charts ?? null,
       fill: tool.fill_ratio ?? null,
+      // the texture the triangles really cover (fill counts bounding boxes)
+      coverage: tool.uv_coverage ?? null,
       overlap: tool.overlap_share ?? null,
       flipped: tool.flipped_triangles ?? null
     },

@@ -145,6 +145,8 @@ export const DEFAULT_AUTO_UV_OPTIONS = {
   arap_iters: 4,
   resolution: 1024,
   padding_texels: 4,
+  pack_shapes: true,
+  fill_space: false,
   weld: true,
   weld_tol_frac: 0.1,
   preserve_normals: true,
@@ -165,6 +167,19 @@ export const DEFAULT_AUTO_UV_OPTIONS = {
   orient_up: 'off',
   ensure_disks: true,
   part_islands: false,
+}
+
+// One result row for how the islands were packed: "By shape, +8% detail"
+// (fill space: the smallest and biggest gain over box packing).
+export function describeUvPacking(stats) {
+  if (!stats?.pack_method) return null
+  if (stats.pack_method !== 'shapes') return 'Boxes'
+  const pct = gain => `+${Math.round((gain - 1) * 100)}%`
+  const lo = stats.pack_scale_gain ?? 1
+  const hi = stats.pack_scale_gain_max ?? lo
+  return stats.fill_space && hi > lo + 0.005
+    ? `By shape + fill, ${pct(lo)} to ${pct(hi)} detail`
+    : `By shape, ${pct(lo)} detail`
 }
 
 export function autoUv(meshBlob, opts = {}) {

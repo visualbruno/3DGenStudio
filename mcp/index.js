@@ -54,7 +54,7 @@ const TOOL_GROUPS = {
   batch: { register: registerBatchTools, cost: 14213 },
   workflows: { register: registerWorkflowTools, cost: 10172 },
   actions: { register: registerActionTools, cost: 23354 },
-  mesh: { register: registerMeshToolTools, cost: 50878 },
+  mesh: { register: registerMeshToolTools, cost: 51323 },
   tree: { register: registerTreeTools, cost: 12476 },
   vfx: { register: registerVfxTools, cost: 11746 },
   building: { register: registerBuildingTools, cost: 12508 },

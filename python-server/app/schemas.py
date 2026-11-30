@@ -48,6 +48,14 @@ class AutoUvOptions(BaseModel):
     resolution: int = Field(default=1024, ge=64, le=8192,
                             description="Atlas resolution used to size padding (px).")
     padding_texels: int = Field(default=4, ge=0, le=64, description="Inter-island padding in texels.")
+    pack_shapes: bool = Field(default=True,
+                              description="Pack islands by their real outline, so they nest into each other's "
+                                          "notches (~10-15% more texels per island than packing their "
+                                          "bounding boxes; a few seconds more). Off = box packing.")
+    fill_space: bool = Field(default=False,
+                             description="Let the smaller islands grow (up to 2x) into the space the biggest "
+                                         "ones leave free, so the texture is better used. Texel density is "
+                                         "no longer the same on every island. Slower.")
 
     # --- topology repair ---
     weld: bool = Field(default=True, description="Proximity-weld coincident verts before unwrapping.")

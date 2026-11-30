@@ -50,7 +50,8 @@ _UV_STAGE_RANGES = {
     "borders": (0.45, 0.60),
     "parameterize": (0.60, 0.80),
     "rejoin": (0.80, 0.86),
-    "rescue": (0.86, 0.93),
+    "rescue": (0.86, 0.91),
+    "pack": (0.91, 0.93),
     "metrics": (0.93, 0.96),
 }
 _UV_STAGE_LABELS = {
@@ -63,6 +64,7 @@ _UV_STAGE_LABELS = {
     "rejoin": "Re-joining islands",
     "straighten": "Straightening seams",
     "rescue": "Trying a character layout",
+    "pack": "Packing islands",
     "metrics": "Measuring the layout",
 }
 
@@ -90,6 +92,8 @@ def run_auto_uv(mesh: trimesh.Trimesh, options: AutoUvOptions, progress=None,
         refine_ad_thresh=options.refine_ad_thresh,
         resolution=options.resolution,
         padding_texels=options.padding_texels,
+        pack_shapes=options.pack_shapes,
+        fill_space=options.fill_space,
         method=options.method,
         arap_iters=options.arap_iters,
         weld=options.weld,

@@ -172,6 +172,12 @@ export default function AutoUvToolsPanel({
           options={[256, 512, 1024, 2048, 4096, 8192].map(n => ({ value: String(n), label: `${n} px` }))} />
         <RangeField label="Padding" suffix=" texels" min={0} max={64} step={1}
           value={o.padding_texels} onChange={v => setOption('padding_texels', v)} disabled={fieldsDisabled} />
+        <ToggleField label="Pack by shape" value={o.pack_shapes}
+          onChange={v => setOption('pack_shapes', v)} disabled={fieldsDisabled}
+          hint="Pack islands by their real outline so they nest into each other: ~10-15% more texels per island than packing their boxes, a few seconds more" />
+        <ToggleField label="Fill space" value={o.fill_space}
+          onChange={v => setOption('fill_space', v)} disabled={fieldsDisabled || !o.pack_shapes}
+          hint="Let smaller islands grow (up to 2x) into the space the biggest leave free. Texel density then differs between islands; slower" />
         <ToggleField label="Stack repeats" value={o.stack_repeats}
           onChange={v => setOption('stack_repeats', v)} disabled={fieldsDisabled}
           hint="Rigid copies and rotational repeats share their master's UVs. Stacked copies cannot be painted differently" />

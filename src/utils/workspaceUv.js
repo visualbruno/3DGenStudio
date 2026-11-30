@@ -5,7 +5,7 @@
 // pipeline does: bake the source's colour (and optionally its roughness /
 // metallic) onto the new layout with /meshes/bake, then embed the maps in the
 // GLB with /meshes/apply-maps (the Batch bake stage's applyBakedMapsToGlb).
-import { autoUv, bakeMaps, ensureDesktopService } from './meshTools'
+import { autoUv, bakeMaps, describeUvPacking, ensureDesktopService } from './meshTools'
 import { applyMaps, slice } from './workspaceBake'
 import { fetchAssetBlob } from './workspaceRetopo'
 
@@ -57,7 +57,12 @@ export function describeUvResult(stats, bake) {
   const tool = stats?.tool || {}
   const rows = []
   if (tool.n_charts != null) rows.push({ label: 'UV islands', value: tool.n_charts })
-  if (tool.fill_ratio != null) rows.push({ label: 'Atlas fill', value: `${(tool.fill_ratio * 100).toFixed(0)}%` })
+  // fill_ratio counts island bounding boxes; uv_coverage is the texture the
+  // triangles really cover
+  if (tool.uv_coverage != null) rows.push({ label: 'Texture used', value: `${(tool.uv_coverage * 100).toFixed(0)}%` })
+  else if (tool.fill_ratio != null) rows.push({ label: 'Atlas fill', value: `${(tool.fill_ratio * 100).toFixed(0)}%` })
+  const packing = describeUvPacking(tool)
+  if (packing) rows.push({ label: 'Packing', value: packing })
   if (tool.overlap_share != null) rows.push({ label: 'Overlap', value: `${(tool.overlap_share * 100).toFixed(1)}%` })
   if (tool.stretch_energy_p95 != null) rows.push({ label: 'Stretch (p95)', value: tool.stretch_energy_p95.toFixed(2) })
   if (tool.flipped_triangles != null) rows.push({ label: 'Flipped tris', value: tool.flipped_triangles })

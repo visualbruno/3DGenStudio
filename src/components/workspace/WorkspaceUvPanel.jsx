@@ -200,6 +200,7 @@ export default function WorkspaceUvPanel({
             ))}
           </div>
           <NumberInput label="Padding (texels)" value={uv.padding_texels} min={0} max={64} step={1} onChange={value => setUv({ padding_texels: value })} hint="Space between islands, so mipmaps do not bleed across seams." />
+          <Switch label="Fill space" value={uv.fill_space} onChange={value => setUv({ fill_space: value })} hint="Let smaller islands grow (up to 2x) into the space the biggest leave free. Detail then differs between islands; slower." />
           <Switch label="Hide seams" value={uv.hide_seams} onChange={value => setUv({ hide_seams: value })} hint="Place seams where they are least visible (under arms, inside creases)." />
           <Switch label="Character layout" value={uv.character_rescue} onChange={value => setUv({ character_rescue: value })} hint="Keep limbs and joints in clean islands on characters." />
           <Switch label="Seam on the mirror plane" value={uv.symmetry} onChange={value => setUv({ symmetry: value })} hint="Cut along the symmetry plane so both halves unwrap alike." />

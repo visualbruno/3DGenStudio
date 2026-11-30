@@ -94,6 +94,12 @@ def _add_unwrap_args(p: argparse.ArgumentParser) -> None:
                    help="target texture resolution used for padding (default 1024)")
     p.add_argument("--padding", type=int, default=4, dest="padding_texels",
                    help="inter-island padding in texels (default 4)")
+    p.add_argument("--box-pack", action="store_false", dest="pack_shapes",
+                   help="pack island bounding boxes (faster) instead of the "
+                        "islands' real outlines")
+    p.add_argument("--fill-space", action="store_true", dest="fill_space",
+                   help="let smaller islands grow (up to 2x) into free atlas "
+                        "space; texel density then differs between islands")
     p.add_argument("--quiet", action="store_true", help="suppress progress output")
 
 
@@ -129,6 +135,8 @@ def _cmd_unwrap(args: argparse.Namespace) -> int:
         refine_target_faces=args.refine_target_faces,
         resolution=args.resolution,
         padding_texels=args.padding_texels,
+        pack_shapes=args.pack_shapes,
+        fill_space=args.fill_space,
         weld=args.weld,
         weld_tol_frac=args.weld_tol_frac,
         normal_smooth_deg=args.normal_smooth_deg,

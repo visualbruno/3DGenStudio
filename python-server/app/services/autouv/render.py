@@ -61,7 +61,10 @@ def render_uv(result, path, size=860, show_stats=True):
     if show_stats:
         s = result.stats
         txt = (f"charts: {s['n_charts']}   faces: {s['n_faces']}\n"
-               f"fill: {s['fill_ratio']:.1%}   flips: {s['flipped_triangles']}   "
+               # coverage = texture the triangles really cover; fill_ratio
+               # counts island bounding boxes and reads far higher
+               f"coverage: {s.get('uv_coverage', s['fill_ratio']):.1%}   "
+               f"flips: {s['flipped_triangles']}   "
                f"overlap: {s.get('overlap_share', 0.0):.1%}\n"
                f"angle dist: {s['mean_angle_distortion']:.3f}   "
                f"area dist: {s['mean_area_distortion']:.3f}")
