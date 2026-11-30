@@ -68,7 +68,7 @@ _UV_STAGE_LABELS = {
 
 
 def run_auto_uv(mesh: trimesh.Trimesh, options: AutoUvOptions, progress=None,
-                source_normals=None) -> tuple[trimesh.Trimesh, dict, bytes | None]:
+                source_normals=None, parts=None) -> tuple[trimesh.Trimesh, dict, bytes | None]:
     src = autouv.Mesh(np.asarray(mesh.vertices), np.asarray(mesh.faces))
 
     unwrap_progress = None
@@ -112,6 +112,8 @@ def run_auto_uv(mesh: trimesh.Trimesh, options: AutoUvOptions, progress=None,
         symmetry=options.symmetry,
         orient_up=options.orient_up,
         ensure_disks=options.ensure_disks,
+        parts=parts,
+        part_islands=options.part_islands,
         progress=unwrap_progress,
         verbose=False,
     )

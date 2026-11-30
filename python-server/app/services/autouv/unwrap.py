@@ -24,6 +24,7 @@ from . import planner as _planner
 from . import repeats as _repeats
 from . import spin as _spin
 from . import symmetry as _symmetry
+from . import pelt as _pelt
 
 
 def _split_disconnected(mesh, labels):
@@ -310,6 +311,44 @@ class UnwrapResult:
     stats: dict = field(default_factory=dict)
 
 
+def _restore_input_faces(out_v, out_f, out_uv, out_n, out_fc, out_src, row_of_face, keep_ids,
+                         stack_ids, in_face_of_full, in_faces, in_verts, label):
+    """Put the output back into INPUT face order and re-add the faces the weld
+    collapsed.
+
+    A collapsed face (two corners welded together: a sliver) is given output
+    vertices at its own input positions with the UV and normal of an output
+    vertex copied from the same welded vertex -- a degenerate UV triangle for a
+    face with next to no area. Returns the arrays plus the number re-added.
+    """
+    n_in = len(in_faces)
+    row_of_input = np.full(n_in, -1, dtype=np.int64)
+    worked = np.nonzero(row_of_face >= 0)[0]
+    row_of_input[in_face_of_full[keep_ids[worked]]] = row_of_face[worked]
+    n_main = int(row_of_face.max()) + 1 if len(worked) else 0
+    if len(stack_ids):
+        row_of_input[in_face_of_full[stack_ids]] = n_main + np.arange(len(stack_ids))
+    missing = np.nonzero(row_of_input < 0)[0]
+    if len(missing):
+        first = np.full(int(label.max()) + 1, -1, dtype=np.int64)
+        src = np.asarray(out_src)
+        n_src = min(len(src), len(out_v))
+        order = np.arange(n_src)[::-1]
+        first[src[order]] = order                           # lowest output index wins
+        corners = in_faces[missing].reshape(-1)
+        pick = first[label[corners]]
+        pick[pick < 0] = 0                                  # welded vertex used only by slivers
+        base = len(out_v)
+        out_v = np.concatenate([out_v, np.asarray(in_verts)[corners]])
+        out_uv = np.concatenate([out_uv, out_uv[pick]])
+        out_n = np.concatenate([out_n, out_n[pick]])
+        out_f = np.concatenate([out_f, base + np.arange(len(corners)).reshape(-1, 3)])
+        out_fc = np.concatenate([out_fc, out_fc[np.zeros(len(missing), dtype=np.int64)]])
+        row_of_input[missing] = len(out_f) - len(missing) + np.arange(len(missing))
+    return (out_v, out_f[row_of_input], out_uv, out_n, out_fc[row_of_input],
+            int(len(missing)))
+
+
 def unwrap(
     mesh: Mesh,
     max_cone_deg: float = 50.0,
@@ -345,6 +384,7 @@ def unwrap(
     absorb_ribbons: bool = True,
     ensure_disks: bool = True,
     parts=None,
+    part_islands: bool = False,
     progress=None,
     verbose: bool = True,
 ) -> UnwrapResult:
@@ -363,6 +403,7 @@ def unwrap(
     comps_before = int(len(np.unique(mesh.components)))
     weld_info = None
     pre_weld_faces = mesh.faces          # needed to trace corners back to input verts
+    pre_weld_verts = mesh.vertices       # the output keeps these positions
     welded = False
     report("weld", 0.0)
     if weld:
@@ -441,20 +482,28 @@ def unwrap(
     if verbose and hidden is not None:
         print(f"[hidden] {t_hidden:.2f}s (mean {hidden.mean():.2f})")
 
-    labels = _seg.segment(
-        mesh,
-        max_cone_deg=max_cone_deg,
-        sharp_weight=sharp_weight,
-        min_faces=min_faces,
-        min_area_frac=min_area_frac,
-        fold_cap_deg=fold_cap_deg,
-        parts=part_of,
-    )
-    if verbose:
-        print(f"[segment] {int(labels.max()) + 1} charts in "
-              f"{time.time() - t0:.2f}s")
+    # One island per part: the parts ARE the charts. No normal-cone cutting
+    # inside them; distortion is bought down later with seams cut inside each
+    # island (autouv.pelt) instead of by splitting it.
+    part_islands = bool(part_islands) and part_of is not None
+    if part_islands:
+        _, labels = np.unique(part_of, return_inverse=True)
+        labels = np.asarray(labels).ravel().astype(np.int64)
+    else:
+        labels = _seg.segment(
+            mesh,
+            max_cone_deg=max_cone_deg,
+            sharp_weight=sharp_weight,
+            min_faces=min_faces,
+            min_area_frac=min_area_frac,
+            fold_cap_deg=fold_cap_deg,
+            parts=part_of,
+        )
+        if verbose:
+            print(f"[segment] {int(labels.max()) + 1} charts in "
+                  f"{time.time() - t0:.2f}s")
     report("segment", 1.0)
-    if refine:
+    if refine and not part_islands:
         labels = _seg.refine_merge(
             mesh, labels,
             target_faces=refine_target_faces,
@@ -569,6 +618,44 @@ def unwrap(
                        else [(p, r)])
         return out
 
+    pelt_stats = {"islands": 0, "cuts": 0, "cut_edges": 0, "overlap_splits": 0}
+
+    def flatten_pelted(fids, depth=0):
+        """One island per chart, opened with interior seams (autouv.pelt).
+
+        Split only when the pelted island still folds over itself -- and then
+        only if the pieces fold less -- so the island count stays the part
+        count wherever a layout without overlap exists.
+        """
+        res, _, ps = _pelt.pelt_island(mesh, fids, flatten, vertex_weight=vertex_weight)
+        pelt_stats["islands"] += 1
+        pelt_stats["cuts"] += ps["cuts"]
+        pelt_stats["cut_edges"] += ps["cut_edges"]
+        info = res[3]
+        if info["overlap"] <= _param.OVERLAP_TOL or depth >= 2 or len(fids) < 16:
+            return [(fids, res)]
+        before = info["overlap"] * float(areas[fids].sum())
+        best = None
+        for seeds in ("overlap", "normals"):
+            pieces = _fold_halves(mesh, fids, res[0], res[2], seeds=seeds)
+            if len(pieces) < 2 or len(pieces) > 4:
+                continue
+            parts_ = [(p, _pelt.pelt_island(mesh, p, flatten, vertex_weight=vertex_weight)[0])
+                      for p in pieces]
+            if sum(r[3]["flips"] for _, r in parts_) > info["flips"]:
+                continue
+            after = sum(r[3]["overlap"] * float(areas[p].sum()) for p, r in parts_)
+            if best is None or after < best[0]:
+                best = (after, parts_)
+        if best is None or best[0] >= 0.5 * before:
+            return [(fids, res)]
+        pelt_stats["overlap_splits"] += 1
+        out = []
+        for p, r in best[1]:
+            out.extend(flatten_pelted(p, depth + 1) if r[3]["overlap"] > _param.OVERLAP_TOL
+                       else [(p, r)])
+        return out
+
     def layout(labels, tag="", report=report):
         """Chart labels -> finished islands: border passes, flattening and
         every repair after it. Returns ``(work, stats)`` where ``work`` holds
@@ -608,14 +695,26 @@ def unwrap(
         t_b = time.time()
 
         work = []
+        one_chart = flatten_pelted if part_islands else flatten_unfolded
         for c in range(n0):
-            work.extend(flatten_unfolded(np.nonzero(labels == c)[0]))
+            work.extend(one_chart(np.nonzero(labels == c)[0]))
             report("parameterize", (c + 1) / n0)
         st["fold_splits"] = len(work) - n0
 
         # ---- slit or split islands that still flatten badly sheared ---------
-        if relax_creases:
+        if relax_creases and part_islands:
+            # pelting already traded seams for distortion; only an island it
+            # could not rescue (most of it off-density) is still split
+            work, st["drift"] = _creases.relax_drift(
+                mesh, work, flatten,
+                split=lambda fids, res: _fold_halves(mesh, fids, seeds="normals"))
+        elif relax_creases:
             work, st["creases"] = _creases.relax_stretched(
+                mesh, work, flatten,
+                split=lambda fids, res: _fold_halves(mesh, fids, seeds="normals"))
+            # ...and islands whose texel DENSITY drifts (conformal, little
+            # shear, so the pass above never sees them).
+            work, st["drift"] = _creases.relax_drift(
                 mesh, work, flatten,
                 split=lambda fids, res: _fold_halves(mesh, fids, seeds="normals"))
         t_c = time.time()
@@ -742,6 +841,14 @@ def unwrap(
         print(f"[pack] fill={fill:.2%} in {t_pack - t_param:.2f}s")
 
     # ---- assemble output mesh (duplicate vertices per chart for seam UVs) ----
+    # The output is the INPUT mesh with UVs: every input face, in input order,
+    # at its input vertex positions. The weld (and the degenerate faces it
+    # drops) is an analysis view only -- writing it back moved vertices and
+    # lost faces, which shifted the surface and invalidated anything keyed to
+    # face order (the saved Smart Segmentation). See _restore_input_faces.
+    in_face_of_full = (np.asarray(weld_info["face_index"]) if welded
+                       else np.arange(full_mesh.n_faces))
+    in_faces = np.asarray(pre_weld_faces)
     out_v = []
     out_src = []          # welded vertex each output vertex was copied from
     out_n = []
@@ -768,7 +875,8 @@ def unwrap(
         # _chart_local builds lf row-aligned to fids, so lf[i, k] and
         # corner_group[fids[i], k] describe the same corner.
         cg = corner_group[keep_ids[island_fids[c]]]            # (Fc, 3) group ids
-        corner_key = np.stack([lf.reshape(-1), cg.reshape(-1)], axis=1)
+        iv = in_faces[in_face_of_full[keep_ids[island_fids[c]]]]  # (Fc, 3) input vertex
+        corner_key = np.stack([lf.reshape(-1), cg.reshape(-1), iv.reshape(-1)], axis=1)
         key_uniq, key_inv = np.unique(corner_key, axis=0, return_inverse=True)
         # numpy >= 2.0 shapes return_inverse after the input when axis is given;
         # flatten so the reshape below is version-independent.
@@ -776,7 +884,7 @@ def unwrap(
         local_of_key = key_uniq[:, 0]                           # -> chart vertex
         group_of_key = key_uniq[:, 1]                           # -> smoothing group
 
-        out_v.append(verts[uniq[local_of_key]])
+        out_v.append(np.asarray(pre_weld_verts)[key_uniq[:, 2]])
         out_src.append(uniq[local_of_key])
         out_n.append(group_normal[group_of_key])
         out_uv.append(uv[local_of_key])
@@ -813,16 +921,25 @@ def unwrap(
         n_new = src_out.size
         # A copy keeps its own position and normal (it sits elsewhere, or a
         # back-to-back twin faces the other way) and takes only the UVs.
-        out_v = np.concatenate([out_v, full_mesh.vertices[sfaces].reshape(-1, 3)])
+        out_v = np.concatenate([out_v, np.asarray(pre_weld_verts)[
+            in_faces[in_face_of_full[stack_ids]]].reshape(-1, 3)])
         out_uv = np.concatenate([out_uv, out_uv[src_out].reshape(-1, 2)])
         out_n = np.concatenate([out_n, group_normal[corner_group[stack_ids]].reshape(-1, 3)])
         out_src = np.concatenate([out_src, sfaces.reshape(-1)])
         out_f = np.concatenate([out_f, voff + np.arange(n_new).reshape(-1, 3)])
         out_fc = np.concatenate([out_fc, out_fc[rows]])
+        voff += n_new
+
+    out_v, out_f, out_uv, out_n, out_fc, n_restored = _restore_input_faces(
+        out_v, out_f, out_uv, out_n, out_fc, out_src,
+        row_of_face, keep_ids, stack_ids, in_face_of_full, in_faces, pre_weld_verts,
+        weld_info["label"] if welded else np.arange(len(pre_weld_verts)))
 
     total_flips = int(np.sum(flips))
     stats = {
-        "n_faces": int(full_mesh.n_faces),
+        "n_faces": int(len(out_f)),
+        # input faces the weld collapsed (slivers); kept, with degenerate UVs
+        "collapsed_faces_kept": int(n_restored),
         "duplicate_faces_stacked": int(len(dup_ids)),
         "repeat_faces_stacked": int(n_repeat_faces),
         "n_charts": n_charts,
@@ -843,11 +960,17 @@ def unwrap(
         "character_rescue": rescue,
         "parts": int(len(np.unique(part_of))) if part_of is not None else 0,
         "part_seam_edges": int(lay.get("part_seam_edges", 0)),
+        "part_islands": bool(part_islands),
+        # interior seams cut to open part islands (autouv.pelt)
+        "pelt_cuts": int(pelt_stats["cuts"]),
+        "pelt_cut_edges": int(pelt_stats["cut_edges"]),
+        "pelt_overlap_splits": int(pelt_stats["overlap_splits"]),
         "bands_unrolled": int(lay.get("bands_unrolled", 0)),
         "symmetry_share": round(float(plane[2]), 4) if plane is not None else 0.0,
         "mid_line_edges": int(keep_rows.sum()) if keep_rows is not None else 0,
         "creases_relaxed": int(crease_stats["relaxed"]) if crease_stats else 0,
         "stretch_splits": int(crease_stats["split"]) if crease_stats else 0,
+        "drift_splits": int(lay.get("drift", {}).get("split", 0)),
         "islands_rejoined": int(rejoin_stats["joined"]) if rejoin_stats else 0,
         "ribbons_absorbed": int(ribbon_stats["absorbed"]) if ribbon_stats else 0,
         "charts_cut": len(cut_kinds),

@@ -108,16 +108,31 @@ async def auto_uv(
     meshFile: UploadFile = File(...),
     options: str | None = Form(None),
     format: str = Form("glb"),
+    parts: UploadFile | None = File(None),
 ) -> StreamingResponse:
     opts = _parse_options(options, AutoUvOptions)
     data = await _read_upload(meshFile)
     name = meshFile.filename or "mesh.glb"
     mesh = load_mesh(data, name)
+    # Optional Smart Segmentation parts: one little-endian int32 per triangle,
+    # in the uploaded GLB's face order (the mesh editor sends both from the same
+    # geometry). Every part boundary becomes a seam the unwrap keeps.
+    part_labels = None
+    if parts is not None:
+        import numpy as np
+        raw = await parts.read()
+        if len(raw) % 4:
+            raise HTTPException(status_code=400, detail="parts must be int32 values")
+        part_labels = np.frombuffer(raw, dtype="<i4").astype(np.int64)
+        if len(part_labels) != len(mesh.faces):
+            raise HTTPException(status_code=400, detail=(
+                f"parts has {len(part_labels)} labels for {len(mesh.faces)} faces — "
+                "the segmentation was made on a different mesh"))
     # Auto UV preserves the shape, so it must preserve the shading: hand it the
     # normals the file actually carried (load_mesh drops them — see meshio).
     normals = load_mesh_vertex_normals(data, name)
     return _stream_tool(
-        lambda emit: run_auto_uv(mesh, opts, progress=emit, source_normals=normals),
+        lambda emit: run_auto_uv(mesh, opts, progress=emit, source_normals=normals, parts=part_labels),
         format, "Auto UV")
 
 

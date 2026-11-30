@@ -147,6 +147,7 @@ import {
   getPaintDocumentByAssetId,
   upsertPaintDocument,
   PAINT_DOCS_DIR,
+  SEGMENTATION_ASSETS_DIR,
   toStoredPaintDocPath,
   getPaintDocSubdir,
   renameLibraryAssetByFilePath,
@@ -7683,6 +7684,88 @@ function sanitizeRigProfile(raw) {
   return out;
 }
 
+// Smart Segmentation saved with a mesh asset (src/utils/segmentStore.js). The
+// body is the client's gzipped JSON, stored as-is; metadata.segmentation is the
+// pointer + fingerprint. The mesh-editor save route carries metadata onto new
+// versions, so a version keeps pointing at the file -- the fingerprint is what
+// decides whether it still fits that version's geometry.
+const readAssetSegmentationPointer = async (assetId) => {
+  const asset = await getAssetRecordById(assetId);
+  if (!asset) return { asset: null, pointer: null };
+  let metadata = {};
+  try { metadata = JSON.parse(asset.metadata || '{}') || {}; } catch { metadata = {}; }
+  const pointer = metadata.segmentation && typeof metadata.segmentation.file === 'string' ? metadata.segmentation : null;
+  return { asset, pointer };
+};
+
+app.put('/api/assets/:assetId/segmentation', express.raw({ type: 'application/octet-stream', limit: '128mb' }), async (req, res) => {
+  try {
+    const assetId = Number(req.params.assetId);
+    if (!Number.isFinite(assetId)) return res.status(400).json({ error: 'A numeric assetId is required' });
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length < 18 || body[0] !== 0x1f || body[1] !== 0x8b) {
+      return res.status(400).json({ error: 'Expected a gzipped segmentation document' });
+    }
+    const fingerprint = String(req.query.fingerprint || '').slice(0, 120);
+    const faceCount = Number(req.query.faceCount);
+    const parts = Number(req.query.parts);
+    if (!fingerprint || !Number.isFinite(faceCount) || faceCount <= 0) {
+      return res.status(400).json({ error: 'fingerprint and faceCount are required' });
+    }
+    if (!(await getAssetRecordById(assetId))) return res.status(404).json({ error: 'Asset not found' });
+    const file = `seg-${assetId}-${Date.now()}.json.gz`;
+    await fs.mkdir(SEGMENTATION_ASSETS_DIR, { recursive: true });
+    await fs.writeFile(path.join(SEGMENTATION_ASSETS_DIR, file), body);
+    const pointer = {
+      file,
+      fingerprint,
+      faceCount,
+      parts: Number.isFinite(parts) ? parts : null,
+      bytes: body.length,
+      savedAt: new Date().toISOString(),
+    };
+    const result = await setAssetMetadataKey(assetId, 'segmentation', pointer);
+    if (result.status === 'not-found') return res.status(404).json({ error: 'Asset not found' });
+    res.json({ assetId, segmentation: pointer });
+  } catch (err) {
+    console.error('Failed to save the segmentation:', err);
+    res.status(500).json({ error: 'Failed to save the segmentation' });
+  }
+});
+
+app.get('/api/assets/:assetId/segmentation', async (req, res) => {
+  try {
+    const assetId = Number(req.params.assetId);
+    if (!Number.isFinite(assetId)) return res.status(400).json({ error: 'A numeric assetId is required' });
+    const { asset, pointer } = await readAssetSegmentationPointer(assetId);
+    if (!asset) return res.status(404).json({ error: 'Asset not found' });
+    if (!pointer) return res.status(404).json({ error: 'No saved segmentation' });
+    const filePath = path.join(SEGMENTATION_ASSETS_DIR, path.basename(pointer.file));
+    let data;
+    try { data = await fs.readFile(filePath); } catch { return res.status(404).json({ error: 'The saved segmentation file is missing' }); }
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(data);
+  } catch (err) {
+    console.error('Failed to read the segmentation:', err);
+    res.status(500).json({ error: 'Failed to read the segmentation' });
+  }
+});
+
+app.delete('/api/assets/:assetId/segmentation', async (req, res) => {
+  try {
+    const assetId = Number(req.params.assetId);
+    if (!Number.isFinite(assetId)) return res.status(400).json({ error: 'A numeric assetId is required' });
+    const result = await setAssetMetadataKey(assetId, 'segmentation', null);
+    if (result.status === 'not-found') return res.status(404).json({ error: 'Asset not found' });
+    // The file stays: earlier versions of this mesh may still point at it.
+    res.json({ assetId, segmentation: null });
+  } catch (err) {
+    console.error('Failed to remove the segmentation:', err);
+    res.status(500).json({ error: 'Failed to remove the segmentation' });
+  }
+});
+
 app.put('/api/assets/:assetId/rig-profile', async (req, res) => {
   try {
     const assetId = Number(req.params.assetId);
@@ -9009,6 +9092,7 @@ async function proxyMeshTool(operationPath, req, res, {
   baseUrlBuilder = buildMeshToolsBaseUrl,
   serviceLabel = 'Mesh Tools',
   fields = ['meshFile'],
+  optionalFields = [],
   failureLabel = 'Mesh tool',
 } = {}) {
   const uploads = [];
@@ -9019,6 +9103,10 @@ async function proxyMeshTool(operationPath, req, res, {
       return res.status(400).json({ error: `${field} is required` });
     }
     uploads.push([field, upload]);
+  }
+  for (const field of optionalFields) {
+    const upload = req.files?.[field]?.[0];
+    if (upload?.buffer?.length) uploads.push([field, upload]);
   }
 
   const settings = await getSettings();
@@ -9227,9 +9315,11 @@ async function proxyMeshToolJson(operationPath, req, res, {
   }
 }
 
-app.post('/api/meshes/auto-uv', meshToolsUpload.single('meshFile'), async (req, res) => {
+// `parts` (optional): the Smart Segmentation saved with the mesh, one int32 per
+// triangle; Auto UV keeps every part boundary as a seam.
+app.post('/api/meshes/auto-uv', meshToolsUpload.fields([{ name: 'meshFile', maxCount: 1 }, { name: 'parts', maxCount: 1 }]), async (req, res) => {
   try {
-    await proxyMeshTool('/meshes/auto-uv', req, res);
+    await proxyMeshTool('/meshes/auto-uv', req, res, { optionalFields: ['parts'] });
   } catch (err) {
     console.error('Auto UV proxy failed:', err);
     if (!res.headersSent) res.status(500).json({ error: err.message || 'Auto UV failed' });

@@ -89,11 +89,15 @@ export async function readSseStream(response, onProgress) {
   return doneEvent
 }
 
-async function callMeshTool(endpoint, meshBlob, { options = {}, fileName = 'mesh.glb', format = 'glb', onProgress = null } = {}) {
+async function callMeshTool(endpoint, meshBlob, { options = {}, fileName = 'mesh.glb', format = 'glb', onProgress = null, files = null } = {}) {
   const form = new FormData()
   form.append('meshFile', meshBlob, fileName)
   form.append('options', JSON.stringify(options))
   form.append('format', format)
+  // Extra binary inputs a tool may take (Auto UV: `parts`).
+  for (const [name, blob] of Object.entries(files || {})) {
+    if (blob) form.append(name, blob, `${name}.bin`)
+  }
 
   const response = await fetch(`${API_BASE}${endpoint}`, { method: 'POST', body: form })
 
@@ -160,6 +164,7 @@ export const DEFAULT_AUTO_UV_OPTIONS = {
   symmetry: false,
   orient_up: 'off',
   ensure_disks: true,
+  part_islands: false,
 }
 
 export function autoUv(meshBlob, opts = {}) {

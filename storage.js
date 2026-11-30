@@ -75,6 +75,12 @@ export const VFX_ASSETS_DIR = path.join(ASSETS_DIR, 'vfx');
 // lose a key - deleting a node and saving would bring the node back.
 export const BUILDING_ASSETS_DIR = path.join(ASSETS_DIR, 'buildings');
 
+// Smart Segmentation working state saved from the mesh editor (gzipped JSON:
+// hierarchy, level, hand corrections, final per-face labels). A sidecar FILE
+// because it is megabytes on a dense mesh and the metadata column travels with
+// every asset listing; the metadata only keeps a pointer (`segmentation`).
+export const SEGMENTATION_ASSETS_DIR = path.join(ASSETS_DIR, 'segmentations');
+
 // Bumped when a change would make an existing importer plugin MISREAD a
 // bundle. A plugin declares the range it supports and must refuse anything
 // outside it rather than half-importing - the same contract VFX_IR_FORMAT
@@ -1955,6 +1961,7 @@ export async function initializeStorage() {
   await fs.mkdir(BRUSH_ASSETS_DIR, { recursive: true });
   await fs.mkdir(TREE_ASSETS_DIR, { recursive: true });
   await fs.mkdir(PAINT_DOCS_DIR, { recursive: true });
+  await fs.mkdir(SEGMENTATION_ASSETS_DIR, { recursive: true });
   await fs.mkdir(WIKI_ASSETS_DIR, { recursive: true });
   await fs.mkdir(MOTION_ASSETS_DIR, { recursive: true });
   await fs.mkdir(ANIMATION_ASSETS_DIR, { recursive: true });

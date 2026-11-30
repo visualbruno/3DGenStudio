@@ -217,7 +217,14 @@ def rejoin_islands(mesh, work, flatten, flatten_fast=None, up_axis=None, keep_ro
                 # Shear alone cannot see a conformal island whose texel
                 # density drifts: a whole head flattens with almost no shear
                 # and half its surface at the wrong scale.
-                if su[4] > max(drift_limit, max(sa[4], sb[4]) * give + 0.01):
+                # "No worse than the pair" is judged by AREA (the pair's
+                # area-weighted drift), not by the worse island's share: with
+                # the share, a big clean island joined to a small stretched
+                # one could inherit the small one's drift over the whole
+                # union. That is how a gun's base became one island with 77%
+                # of its 13%-of-the-model surface off-density.
+                pair = (sa[4] * sa[1] + sb[4] * sb[1]) / max(sa[1] + sb[1], 1e-18)
+                if su[4] > max(drift_limit, pair * give + 0.01):
                     return None, "drift"
                 # Only true crumbs skip the box test; a sliver joined onto a
                 # panel is exactly how an atlas fills up with L-shapes.

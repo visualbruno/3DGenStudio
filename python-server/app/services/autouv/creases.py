@@ -107,6 +107,65 @@ def relax_stretched(mesh, work, flatten, split=None, limit=2.0, gain=0.9, min_fa
     return out, stats
 
 
+def _drift_area(verts, res, fids, mesh):
+    """Surface area of an island whose texel density is >25% off its median."""
+    from .rejoin import _density_drift          # local: rejoin imports this module's peers
+    uv, uniq, lf, _ = res
+    _, a3 = _metrics.triangle_frames(verts[uniq], lf)
+    a2 = np.abs(_metrics.signed_uv_area(uv, lf))
+    return _density_drift(a3, a2) * float(mesh.face_areas[fids].sum())
+
+
+def relax_drift(mesh, work, flatten, split, trigger=0.35, gain=0.3, min_faces=24, depth=2):
+    """Split islands whose texel density drifts, while that removes the drift.
+
+    relax_stretched only looks at SHEAR. A conformal flattening of a flared or
+    tapering piece (a gun shield, a cone, a hood) has almost no shear and still
+    leaves most of the island at the wrong scale: measured on an AI-generated
+    anti-aircraft gun, islands with 74-99% of their area more than 25% off
+    density and 5th-95th percentile scale 0.03-2.4, none of them caught. Such an
+    island is cut in two with the same crease-seeded split, and kept split only
+    when its off-density AREA drops by at least ``gain``, with no new flips or
+    folds. Halves that are fine together are offered back by the re-join pass,
+    whose drift gate is area-based too. Returns ``(work, stats)``.
+    """
+    verts = mesh.vertices
+    stats = {"checked": 0, "split": 0}
+
+    def attempt(fids, res, depth_left):
+        if len(fids) < min_faces:
+            return None
+        before = _drift_area(verts, res, fids, mesh)
+        area = float(mesh.face_areas[fids].sum())
+        if area <= 0 or before / area <= trigger:
+            return None
+        stats["checked"] += 1
+        info = res[3]
+        pieces = split(fids, res)
+        if len(pieces) < 2 or len(pieces) > 4:
+            return None
+        parts = [(p, flatten(p)) for p in pieces]
+        if sum(r[3]["flips"] for _, r in parts) > info["flips"]:
+            return None
+        if any(r[3]["overlap"] > max(_param.OVERLAP_TOL, info["overlap"]) for _, r in parts):
+            return None
+        after = sum(_drift_area(verts, r, p, mesh) for p, r in parts)
+        if after > (1.0 - gain) * before:
+            return None
+        stats["split"] += 1
+        out = []
+        for p, r in parts:
+            sub = attempt(p, r, depth_left - 1) if depth_left > 1 else None
+            out.extend(sub if sub is not None else [(p, r)])
+        return out
+
+    out = []
+    for fids, res in work:
+        pieces = attempt(fids, res, depth)
+        out.extend(pieces if pieces is not None else [(fids, res)])
+    return out, stats
+
+
 def _split_relax(mesh, fids, res, flatten, split, split_gain, min_faces, depth, stats):
     """Split a smooth, stretched island in two while that lowers its shear."""
     verts = mesh.vertices

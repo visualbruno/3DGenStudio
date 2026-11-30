@@ -76,6 +76,11 @@ class AutoUvOptions(BaseModel):
                                              "would flatten worse are refused.")
     border_rings: int = Field(default=4, ge=1, le=16,
                               description="How many face rings either side of a border it may move.")
+    part_islands: bool = Field(default=False,
+                               description="With saved parts: make each part ONE island and open it with "
+                                           "seams cut inside the island (like a pelt), instead of cutting "
+                                           "the part into many low-distortion charts. Far fewer islands, "
+                                           "a little more distortion.")
     rejoin: bool = Field(default=True,
                          description="After flattening, re-join neighbouring islands wherever the union "
                                      "still flattens cleanly: far fewer islands and seams for a little "

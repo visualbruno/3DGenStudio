@@ -26,6 +26,13 @@ export default function SegmentationToolsPanel({
   refineBoundaries,
   onRefineBoundariesChange,
   refining,
+  canSaveSegment,
+  savedSegment,
+  savedSegmentFits,
+  segmentStoreBusy,
+  onSaveSegment,
+  onLoadSegment,
+  onForgetSegment,
   partSizes,
   minPartFaces,
   onMinPartFacesChange,
@@ -97,6 +104,57 @@ export default function SegmentationToolsPanel({
           <span>{running ? 'Analyzing…' : analyzed ? 'Re-analyze' : 'Analyze Mesh'}</span>
         </button>
         <MeshToolProgress progress={progress} />
+
+        {canSaveSegment && (
+          <div className="mesh-editor-panel__hint">
+            {savedSegment
+              ? <>
+                  Saved with this mesh: {savedSegment.parts ?? '?'} parts, {new Date(savedSegment.savedAt).toLocaleString()}.
+                  {!savedSegmentFits && ' It was made on a different version of the mesh (the triangles changed), so it cannot be loaded here.'}
+                </>
+              : 'No segmentation saved with this mesh yet.'}
+          </div>
+        )}
+        {canSaveSegment && (analyzed || savedSegment) && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {analyzed && (
+              <button
+                type="button"
+                className="mesh-editor-btn mesh-editor-btn--secondary"
+                onClick={onSaveSegment}
+                disabled={busy || !!segmentStoreBusy}
+                title="Store the analysis, the Parts level and every correction with this mesh asset, so they come back next time and other tools can use the parts"
+              >
+                <span className="material-symbols-outlined">{segmentStoreBusy === 'saving' ? 'progress_activity' : 'save'}</span>
+                <span>{segmentStoreBusy === 'saving' ? 'Saving…' : savedSegment ? 'Update Saved' : 'Save with Mesh'}</span>
+              </button>
+            )}
+            {savedSegment && savedSegmentFits && (
+              <button
+                type="button"
+                className="mesh-editor-btn mesh-editor-btn--ghost"
+                onClick={onLoadSegment}
+                disabled={busy || !!segmentStoreBusy}
+                title="Replace what is on screen with the saved segmentation"
+              >
+                <span className="material-symbols-outlined">{segmentStoreBusy === 'loading' ? 'progress_activity' : 'restore'}</span>
+                <span>Load Saved</span>
+              </button>
+            )}
+            {savedSegment && (
+              <button
+                type="button"
+                className="mesh-editor-btn mesh-editor-btn--ghost"
+                onClick={onForgetSegment}
+                disabled={busy || !!segmentStoreBusy}
+                title="Remove the saved segmentation from this mesh"
+              >
+                <span className="material-symbols-outlined">delete</span>
+                <span>Remove Saved</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {analyzed && !running && (
           <>

@@ -12,6 +12,9 @@ export default function AutoUvToolsPanel({
   result,
   progress,
   onRun,
+  followParts,
+  onFollowPartsChange,
+  savedParts,
   onKeepResult,
   onRevertResult,
   disabled,
@@ -47,6 +50,25 @@ export default function AutoUvToolsPanel({
             disabled={running}
           />
         )}
+      </div>
+
+      <div className="mesh-editor-panel__section">
+        <span className="mesh-editor-panel__section-title">Saved parts</span>
+        <ToggleField label="Follow saved parts" value={followParts}
+          onChange={onFollowPartsChange} disabled={fieldsDisabled}
+          hint="Use the Smart Segmentation saved with this mesh: every part boundary becomes a seam, and no island spans two parts" />
+        <ToggleField label="One island per part" value={o.part_islands}
+          onChange={v => setOption('part_islands', v)} disabled={fieldsDisabled || !followParts}
+          hint="Keep each part whole as one island and open it with seams cut inside it (like a pelt) instead of cutting it into many low-distortion charts. Far fewer islands, a little more stretch. Repair non-manifold edges first (then segment again): every defect otherwise becomes its own crumb island" />
+        <span className="mesh-editor-panel__hint">
+          {!savedParts
+            ? 'No segmentation is saved with this mesh (Segmentation > Save with Mesh).'
+            : !savedParts.fits
+              ? 'The saved segmentation was made on a different version of this mesh, so it will not be used.'
+              : followParts
+                ? `Auto UV will follow the ${savedParts.parts ?? ''} saved parts.`
+                : `${savedParts.parts ?? ''} saved parts are available but will be ignored.`}
+        </span>
       </div>
 
       <div className="mesh-editor-panel__section">

@@ -121,21 +121,43 @@ def _face_areas(vertices, faces) -> np.ndarray:
     return np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) * 0.5
 
 
-def _fill_small_holes(faces, canon, alive, max_hole_size: int) -> int:
+def _edge_direction(faces, canon, alive, edges, a, b) -> int:
+    """+1 if the live face owning edge (a, b) runs a -> b, -1 if b -> a, 0 if none."""
+    for face_index in edges.get(_edge_key(a, b), []):
+        if not alive[face_index]:
+            continue
+        f = [int(canon[v]) for v in faces[face_index]]
+        for i in range(3):
+            if f[i] == a and f[(i + 1) % 3] == b:
+                return 1
+            if f[i] == b and f[(i + 1) % 3] == a:
+                return -1
+    return 0
+
+
+def _fill_small_holes(faces, canon, alive, max_hole_size: int, vertices=None, uv=None):
     """Close boundary loops by fanning them with the vertices already there.
 
     Triangulating an existing loop adds faces but no vertices, so every UV index
-    stays valid — which is the whole point. Larger openings are left alone: a fan
+    stays valid — which is the whole point. The one exception is a loop no fan
+    can close without re-creating a non-manifold edge (every diagonal is already
+    an edge elsewhere — a pinch); given ``vertices``, it is closed around ONE
+    new centre vertex instead, whose UV is the mean of the loop's.
+
+    Returns ``(faces added, new vertex positions, new UVs)``; new vertices are
+    numbered after ``vertices``. Larger openings are left alone: a fan
     across a big loop produces badly stretched texels, and a visible hole beats a
     visible smear.
     """
+    new_vertices, new_uv = [], []
     if max_hole_size <= 0:
-        return 0
+        return 0, new_vertices, new_uv
 
     edges = _edge_to_faces(faces, canon, alive)
     boundary = [edge for edge, owners in edges.items() if len(owners) == 1]
     if not boundary:
-        return 0
+        return 0, new_vertices, new_uv
+    next_canon = (max(canon) + 1) if len(canon) else 0
 
     # Walk the boundary edges into loops.
     neighbours: dict = {}
@@ -177,26 +199,103 @@ def _fill_small_holes(faces, canon, alive, max_hole_size: int) -> int:
             continue
         if start not in neighbours.get(loop[-1], []):
             continue
-        anchor = representative.get(loop[0])
-        if anchor is None:
+        if any(representative.get(v) is None for v in loop):
             continue
-        for i in range(1, len(loop) - 1):
-            b = representative.get(loop[i])
-            c = representative.get(loop[i + 1])
-            if b is None or c is None:
+        # Wind the patch like the surface around it: a face that owns the
+        # boundary edge loop[0] -> loop[1] in that direction means the patch
+        # must run the other way (two faces traverse a shared edge in opposite
+        # directions). A fan with the wrong winding is a hole closed inside out.
+        if _edge_direction(faces, canon, alive, edges, loop[0], loop[1]) > 0:
+            loop = loop[::-1]
+        # Fan from the first vertex whose diagonals are all NEW edges. The
+        # first vertex alone is not enough: the four-edge holes left where
+        # non-manifold faces were removed often have one diagonal that is
+        # already an edge of the mesh (the edge that was non-manifold), and a
+        # fan across it would re-create the defect -- the other diagonal works.
+        n = len(loop)
+        closed = False
+        for shift in range(n):
+            ring = loop[shift:] + loop[:shift]
+            diagonals = [_edge_key(ring[0], ring[i]) for i in range(2, n - 1)]
+            if any(edge_count.get(key, 0) > 0 for key in diagonals):
                 continue
-            keys = (_edge_key(loop[0], loop[i]), _edge_key(loop[i], loop[i + 1]),
-                    _edge_key(loop[i + 1], loop[0]))
-            if any(edge_count.get(key, 0) >= 2 for key in keys):
-                continue
-            for key in keys:
-                edge_count[key] = edge_count.get(key, 0) + 1
-            added.append([anchor, b, c])
+            if any(edge_count.get(_edge_key(ring[i], ring[(i + 1) % n]), 0) != 1 for i in range(n)):
+                break                         # loop changed under us; leave it
+            for key in diagonals:
+                edge_count[key] = 2
+            for i in range(n):
+                edge_count[_edge_key(ring[i], ring[(i + 1) % n])] = 2
+            for i in range(1, n - 1):
+                added.append([representative[ring[0]], representative[ring[i]],
+                              representative[ring[i + 1]]])
+            closed = True
+            break
+        if closed or vertices is None:
+            continue
+        if any(edge_count.get(_edge_key(loop[i], loop[(i + 1) % n]), 0) != 1 for i in range(n)):
+            continue
+        reps = [representative[v] for v in loop]
+        centre = len(vertices) + len(new_vertices)
+        new_vertices.append(np.asarray(vertices, float)[reps].mean(axis=0))
+        if uv is not None:
+            new_uv.append(np.asarray(uv, float)[reps].mean(axis=0))
+        canon.append(next_canon)
+        next_canon += 1
+        for i in range(n):
+            edge_count[_edge_key(loop[i], loop[(i + 1) % n])] = 2
+            added.append([centre, reps[i], reps[(i + 1) % n]])
 
     if added:
         faces.extend(added)
         alive.extend([True] * len(added))
-    return len(added)
+    return len(added), new_vertices, new_uv
+
+
+def _fix_winding(kept: np.ndarray, canon, passes: int = 20) -> tuple[np.ndarray, int]:
+    """Re-wind faces that disagree with most of their neighbours.
+
+    Removing one of two back-to-back duplicate faces can keep the copy wound
+    the wrong way, and a hole patch then follows it. Across a manifold edge the
+    two faces must walk the edge in opposite directions; a face is flipped
+    when more of its edges disagree than agree, repeated until nothing
+    changes. Local on purpose: where the removal left a pinch that cannot be
+    oriented at all, propagating one orientation across the whole mesh flips
+    half of it (measured: 9069 of 19898 faces). Flipping swaps two corners, so
+    vertex indices -- and UVs -- are untouched. Returns ``(faces, n_flipped)``.
+    """
+    out = kept.copy()
+    canon = np.asarray(canon, dtype=np.int64)
+    flipped = np.zeros(len(out), dtype=bool)
+    for _ in range(passes):
+        c = canon[out]
+        owners: dict = {}
+        for fi, (a, b, d) in enumerate(c.tolist()):
+            for s, t in ((a, b), (b, d), (d, a)):
+                owners.setdefault((s, t) if s < t else (t, s), []).append((fi, s < t))
+        score = np.zeros(len(out), dtype=np.int64)     # disagreeing - agreeing edges
+        for pair in owners.values():
+            if len(pair) != 2:
+                continue
+            (f, fwd), (g, gwd) = pair
+            v = 1 if fwd == gwd else -1
+            score[f] += v
+            score[g] += v
+        bad = np.nonzero(score > 0)[0]
+        if len(bad) == 0:
+            break
+        # flip the worst first and not two neighbours in the same pass
+        taken = set()
+        for f in bad[np.argsort(-score[bad])]:
+            if f in taken:
+                continue
+            out[f] = out[f][[0, 2, 1]]
+            flipped[f] = ~flipped[f]
+            taken.add(int(f))
+            for k in range(3):
+                e = (c[f, k], c[f, (k + 1) % 3])
+                for g, _ in owners.get((min(e), max(e)), []):
+                    taken.add(int(g))
+    return out, int(flipped.sum())
 
 
 def _repair_preserving_uv(mesh: trimesh.Trimesh, options: RepairOptions,
@@ -286,13 +385,19 @@ def _repair_preserving_uv(mesh: trimesh.Trimesh, options: RepairOptions,
     filled = 0
     if options.close_holes and options.method != "split":
         emit("close", 0.75, "Closing small holes…")
-        filled = _fill_small_holes(faces, canon, alive, int(options.max_hole_size))
+        filled, fill_v, fill_uv = _fill_small_holes(faces, canon, alive, int(options.max_hole_size),
+                                                    vertices=vertices, uv=uv)
+        if fill_v:
+            vertices = np.vstack([vertices, np.asarray(fill_v, dtype=float)])
+            if uv is not None:
+                uv = np.vstack([uv, np.asarray(fill_uv, dtype=float)])
 
     # Compact: keep only live faces, then drop vertices nothing references —
     # remapping positions and UVs together so the two never drift apart.
     kept = np.asarray([faces[i] for i in range(len(faces)) if alive[i]], dtype=np.int64)
     if len(kept) == 0:
         raise RuntimeError("Repair removed every face; the mesh is too broken for this method.")
+    kept, rewound = _fix_winding(kept, canon)
 
     used = np.unique(kept)
     remap = np.full(len(vertices), -1, dtype=np.int64)
@@ -313,6 +418,7 @@ def _repair_preserving_uv(mesh: trimesh.Trimesh, options: RepairOptions,
         "removed_nonmanifold": removed_nonmanifold,
         "detached_faces": detached_faces,
         "filled_faces": filled,
+        "rewound_faces": rewound,
         "uv_preserved": bool(uv is not None),
     }
     return out, stats
@@ -419,6 +525,17 @@ def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
             pass
     out.remove_unreferenced_vertices()
 
+    # The hole fillers above (pymeshlab's, then trimesh's) do not check edge
+    # ownership: closing the hole a removed face leaves at a pinch puts a
+    # triangle back onto an edge that already has two faces. Measured on a
+    # Hi3D-refined 20k body, 51 -> 12 non-manifold edges, and repeating the
+    # repair stalled at 7. The surgical pass resolves what is left and its own
+    # filler refuses any triangle that would re-create the defect.
+    sweep = None
+    if topology_counts(out.vertices, out.faces)["non_manifold_edges"] > 0:
+        emit("repair", 0.9, "Resolving the non-manifold edges hole filling re-created…")
+        out, sweep = _repair_preserving_uv(out, options, lambda *a: None)
+
     emit("done", 1.0, "Repair complete.")
     after = topology_counts(out.vertices, out.faces)
 
@@ -430,4 +547,8 @@ def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
         "preserve_uv": False,
         "uv_preserved": False,
     }
+    if sweep is not None:
+        stats["sweep_removed_faces"] = int(sweep["removed_nonmanifold"] + sweep["removed_duplicate"]
+                                           + sweep["removed_degenerate"])
+        stats["sweep_filled_faces"] = int(sweep["filled_faces"])
     return out, stats, None

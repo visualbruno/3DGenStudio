@@ -231,7 +231,9 @@ import {
   withRefinedSegmentBase,
   writeSegmentColors
 } from '../utils/meshSegment'
-import { buildSegmentSurface, defaultRefineRings, hashSegmentLabels, refineSegmentBoundaries } from '../utils/segmentRefine'
+import { defaultRefineRings, hashSegmentLabels } from '../utils/segmentRefine'
+import { createSegmentRefiner } from '../utils/segmentRefineClient'
+import { deleteSegmentationFromAsset, loadSegmentationFromAsset, packSegmentation, saveSegmentationToAsset, segmentFingerprintFits, segmentGeometryFingerprint } from '../utils/segmentStore'
 import { exportObject3D, loadObject3DFromUrl, measureUvHealth, uvsAreBroken, measureBakeOverlap, bakeSourceIsMisaligned, BAKE_COVERAGE_COMPLETE } from '../utils/meshExport'
 import { extractRigFromObject, buildRiggedObject, geometryHasSkin, translateRig, transformRig, rigidTransformRig, setRigAnimations } from '../utils/meshRig'
 import {
@@ -535,6 +537,9 @@ export default function MeshEditorPage() {
   const [autoUvOptions, setAutoUvOptions] = useState(DEFAULT_AUTO_UV_OPTIONS)
   const [autoRetopoOptions, setAutoRetopoOptions] = useState(DEFAULT_AUTO_RETOPO_OPTIONS)
   const [autoUvRunning, setAutoUvRunning] = useState(false)
+  // Use the Smart Segmentation saved with this mesh (if it still fits the
+  // geometry): every part boundary becomes a seam. On by default.
+  const [autoUvFollowParts, setAutoUvFollowParts] = useState(true)
   const [autoRetopoRunning, setAutoRetopoRunning] = useState(false)
   const [autoUvResult, setAutoUvResult] = useState(null)
   const [autoRetopoResult, setAutoRetopoResult] = useState(null)
@@ -889,6 +894,14 @@ export default function MeshEditorPage() {
   const [segmentRefineBoundaries, setSegmentRefineBoundaries] = useState(true)
   const [segmentRefined, setSegmentRefined] = useState(null)   // { key, base }
   const segmentRefineCacheRef = useRef(new Map())
+  // Saved with the asset (utils/segmentStore.js): the metadata pointer, what
+  // the store is doing, and corrections waiting for the analysis they belong
+  // to (the per-analysis reset effect below would otherwise wipe them).
+  const [segmentSavedPointer, setSegmentSavedPointer] = useState(null)
+  const [segmentStoreBusy, setSegmentStoreBusy] = useState('')
+  const segmentPendingOverridesRef = useRef(null)
+  const segmentPointerReadForRef = useRef(null)
+  const segmentAutoLoadedRef = useRef(null)
   const [segmentMinPartFaces, setSegmentMinPartFaces] = useState(4)
   const [segmentExporting, setSegmentExporting] = useState(false)
   // Which look the exported parts get: the mesh's own atlas, or the preview
@@ -5029,7 +5042,7 @@ export default function MeshEditorPage() {
   // pre-op mesh onto the modeling undo stack, so "Revert" is just an undo.
   // After applying, the texturable-mesh state is rebuilt so the new UVs (Auto
   // UV) immediately enable painting/texturing/projection.
-  const runMeshTool = useCallback(async (service, options, { setRunning, setResult, setProgress, buildRows, label, preserveTexture = false, requiresService = null }) => {
+  const runMeshTool = useCallback(async (service, options, { setRunning, setResult, setProgress, buildRows, label, preserveTexture = false, requiresService = null, getFiles = null }) => {
     if (!geometry || autoUvRunning || autoRetopoRunning || optimizeRunning || repairRunning) {
       return
     }
@@ -5070,10 +5083,12 @@ export default function MeshEditorPage() {
       // The bounds go with it so the bake can tell later whether the mesh has
       // since moved out from under this source (see measureBakeOverlap).
       rememberBakeSource(snapshotBlob, `Before ${label}`, geometryFaceCount(geometry), geometryWorldBox(geometry))
+      const files = getFiles ? await getFiles() : null
       const { blob, stats, previewUrl } = await service(meshBlob, {
         options,
         fileName: 'mesh.glb',
         onProgress: evt => setProgress(evt),
+        files,
       })
       const resultBuffer = await blob.arrayBuffer()
       const nextGeometry = await loadEditableGeometryFromGlbBuffer(resultBuffer)
@@ -5129,6 +5144,22 @@ export default function MeshEditorPage() {
       setProgress: setAutoUvProgress,
       label: 'Auto UV',
       requiresService: 'meshtools',
+      // The saved Smart Segmentation, when there is one and it still fits this
+      // exact geometry. Its labels are in the editable geometry's face order,
+      // which is also the order exportGeometryToGlb sends the mesh in. Anything
+      // that does not fit is silently skipped: Auto UV then runs as usual.
+      getFiles: async () => {
+        if (!autoUvFollowParts || !(Number.isFinite(numericAssetId) && numericAssetId > 0) || !geometry?.index) return null
+        try {
+          const saved = await loadSegmentationFromAsset(numericAssetId)
+          if (!saved?.labels || saved.labels.length !== geometryFaceCount(geometry)) return null
+          if (!segmentFingerprintFits(saved.fingerprint, geometry)) return null
+          return { parts: new Blob([saved.labels.buffer], { type: 'application/octet-stream' }) }
+        } catch (err) {
+          console.warn('Could not read the saved segmentation for Auto UV:', err)
+          return null
+        }
+      },
       buildRows: stats => {
         const t = stats?.tool || {}
         const rows = []
@@ -5144,13 +5175,15 @@ export default function MeshEditorPage() {
         if (t.shear_share != null) rows.push({ label: 'Sheared >1.5x', value: `${(t.shear_share * 100).toFixed(1)}%` })
         if (t.uv_coverage != null) rows.push({ label: 'UV coverage', value: `${(t.uv_coverage * 100).toFixed(0)}%` })
         if (t.character_rescue === 'kept') rows.push({ label: 'Layout', value: 'Character (limbs / joints)' })
+        if (t.parts > 0) rows.push({ label: 'Follows saved parts', value: t.part_islands ? `${t.parts} (one island each)` : t.parts })
+        if (t.pelt_cuts > 0) rows.push({ label: 'Seams cut inside parts', value: t.pelt_cuts })
         if (t.repeat_faces_stacked > 0) rows.push({ label: 'Stacked repeats', value: `${t.repeat_faces_stacked} faces` })
         if (t.seam_visible_share != null) rows.push({ label: 'Seams on open surface', value: `${(t.seam_visible_share * 100).toFixed(0)}%` })
         if (t.mean_angle_distortion != null) rows.push({ label: 'Angle distortion', value: t.mean_angle_distortion.toFixed(3) })
         return rows
       },
     })
-  }, [runMeshTool, autoUvOptions])
+  }, [runMeshTool, autoUvOptions, autoUvFollowParts, numericAssetId, geometry])
 
   const handleRunAutoRetopo = useCallback(() => {
     runMeshTool(runAutoRetopoService, autoRetopoOptions, {
@@ -9263,50 +9296,81 @@ export default function MeshEditorPage() {
     [segmentRawLabels]
   )
 
-  // Face adjacency with crease-aware edge costs, built once per analysis
-  // (~0.6s at 500k faces).
-  const segmentSurface = useMemo(() => {
-    if (!segmentation || !geometry || !segmentRefineBoundaries) return null
+  // Boundary refinement runs in a Web Worker (utils/segmentRefineClient.js).
+  // The face adjacency is built there once per analysis (~0.6s at 500k faces)
+  // and each refine (~0.6s) runs there too, so neither blocks the page after
+  // Analyze or after the Parts slider settles.
+  const segmentRefinerRef = useRef(null)
+  const [segmentSurfaceState, setSegmentSurfaceState] = useState(null)   // { token, segmentation, geometry }
+  useEffect(() => () => {
+    segmentRefinerRef.current?.dispose()
+    segmentRefinerRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (!segmentation || !geometry || !segmentRefineBoundaries) return undefined
     const position = geometry.attributes?.position
-    if (!position) return null
+    if (!position) return undefined
     const index = geometry.index
       ? geometry.index.array
       : Uint32Array.from({ length: position.count }, (_, i) => i)
-    if (Math.floor(index.length / 3) !== segmentation.faceCount) return null
-    return buildSegmentSurface(position.array, index, { convexEta: segmentOptions.convex_eta ?? 0.12 })
+    if (Math.floor(index.length / 3) !== segmentation.faceCount) return undefined
+    if (!segmentRefinerRef.current) segmentRefinerRef.current = createSegmentRefiner()
+    let cancelled = false
+    segmentRefinerRef.current
+      .setSurface(position.array, index, { convexEta: segmentOptions.convex_eta ?? 0.12 })
+      .then(token => {
+        if (cancelled) return
+        segmentRefineCacheRef.current = new Map()
+        setSegmentSurfaceState({ token, segmentation, geometry })
+      })
+      .catch(err => { if (!cancelled) console.warn('Boundary refinement is unavailable:', err) })
+    return () => { cancelled = true }
     // segmentOptions is read for the crease bias of the analysis that produced
     // `segmentation`; changing it later needs a new Analyze anyway.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segmentation, geometry, segmentRefineBoundaries])
 
-  useEffect(() => {
-    segmentRefineCacheRef.current = new Map()
-  }, [segmentSurface])
+  // Only a surface built for THIS analysis and geometry counts.
+  const segmentSurfaceToken = segmentRefineBoundaries && segmentSurfaceState
+    && segmentSurfaceState.segmentation === segmentation && segmentSurfaceState.geometry === geometry
+    ? segmentSurfaceState.token
+    : null
 
   useEffect(() => {
-    if (!segmentSurface || !segmentRawLabels || !segmentRawKey) return undefined
+    if (!segmentSurfaceToken || !segmentRawLabels || !segmentRawKey) return undefined
     const cache = segmentRefineCacheRef.current
     const cached = cache.get(segmentRawKey)
+    const key = segmentRawKey
+    let cancelled = false
     const timer = setTimeout(() => {
-      let base = cached
-      if (!base) {
-        base = refineSegmentBoundaries(segmentSurface, segmentRawLabels.base, {
-          rings: defaultRefineRings(segmentation.faceCount, segmentation.proxyFaceCount),
-        })
-        cache.set(segmentRawKey, base)
-        if (cache.size > 12) cache.delete(cache.keys().next().value)
+      if (cached) {
+        setSegmentRefined({ key, base: cached })
+        return
       }
-      setSegmentRefined({ key: segmentRawKey, base })
+      const refiner = segmentRefinerRef.current
+      if (!refiner) return
+      refiner.refine(segmentSurfaceToken, segmentRawLabels.base,
+        defaultRefineRings(segmentation.faceCount, segmentation.proxyFaceCount))
+        .then(base => {
+          cache.set(key, base)
+          if (cache.size > 12) cache.delete(cache.keys().next().value)
+          if (!cancelled) setSegmentRefined({ key, base })
+        })
+        .catch(() => { /* a newer surface replaced this one; its own run follows */ })
     }, cached ? 0 : 200)
-    return () => clearTimeout(timer)
-  }, [segmentSurface, segmentRawLabels, segmentRawKey, segmentation])
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [segmentSurfaceToken, segmentRawLabels, segmentRawKey, segmentation])
 
   const segmentLabels = useMemo(() => {
     if (!segmentRawLabels) return null
-    if (!segmentSurface || !segmentRefined || segmentRefined.key !== segmentRawKey) return segmentRawLabels
+    if (!segmentSurfaceToken || !segmentRefined || segmentRefined.key !== segmentRawKey) return segmentRawLabels
     return withRefinedSegmentBase(segmentRawLabels, segmentRefined.base, segmentOverrides)
-  }, [segmentRawLabels, segmentRawKey, segmentSurface, segmentRefined, segmentOverrides])
-  const segmentRefining = !!(segmentSurface && segmentRawKey && segmentRefined?.key !== segmentRawKey)
+  }, [segmentRawLabels, segmentRawKey, segmentSurfaceToken, segmentRefined, segmentOverrides])
+  const segmentRefining = !!(segmentRefineBoundaries && segmentRawKey && segmentRefined?.key !== segmentRawKey)
 
   const segmentPalette = useMemo(
     () => (segmentLabels ? segmentPaletteFor(segmentLabels.labels, segmentLabels.count) : null),
@@ -9355,7 +9419,12 @@ export default function MeshEditorPage() {
       setSegmentCanUndo(false)
       return
     }
-    setSegmentOverrides(createSegmentOverrides(segmentation.faceCount))
+    // A load from the asset hands its saved corrections over here.
+    const pending = segmentPendingOverridesRef.current
+    segmentPendingOverridesRef.current = null
+    setSegmentOverrides(pending && pending.paintRef?.length === segmentation.faceCount
+      ? pending
+      : createSegmentOverrides(segmentation.faceCount))
     setSegmentTargetFace(-1)
     setSegmentMergePicks([])
     segmentUndoStackRef.current = []
@@ -9727,6 +9796,128 @@ export default function MeshEditorPage() {
     setSegmentParts(suggested)
     setFeedback(`Jumped to ${suggested} parts — the largest jump in merge cost.`)
   }, [segmentation])
+
+  // ── Saved with the asset ───────────────────────────────────────────────
+  const segmentModeOpen = activeMenu === 'segmentation'
+  // Auto UV reads the saved parts too, so its panel can say whether they apply.
+  const segmentPointerWanted = segmentModeOpen || activeMenu === 'autouv'
+  const segmentSavedFingerprint = segmentSavedPointer?.fingerprint ?? null
+  const segmentSavedFits = useMemo(
+    () => !!(segmentPointerWanted && segmentSavedFingerprint
+      && segmentFingerprintFits(segmentSavedFingerprint, geometry)),
+    [geometry, segmentPointerWanted, segmentSavedFingerprint]
+  )
+  const segmentHasAsset = Number.isFinite(numericAssetId) && numericAssetId > 0
+
+  // Read the pointer once per asset, the first time the mode is opened.
+  useEffect(() => {
+    if (!segmentPointerWanted || !segmentHasAsset) return undefined
+    const key = `asset:${numericAssetId}`
+    if (segmentPointerReadForRef.current === key) return undefined
+    segmentPointerReadForRef.current = key
+    let cancelled = false
+    let settled = false
+    ;(async () => {
+      try {
+        const record = await getAssetRecord({ assetId: numericAssetId, filePath, type: 'mesh' })
+        settled = true
+        if (cancelled) return
+        const raw = record?.metadata
+        const metadata = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {})
+        setSegmentSavedPointer(metadata?.segmentation?.file ? metadata.segmentation : null)
+      } catch (err) {
+        settled = true
+        console.warn('Could not read the segmentation saved with this mesh:', err)
+      }
+    })()
+    // StrictMode: release the guard if this run never finished (see the bone
+    // mappings reader above for how that bit before).
+    return () => {
+      cancelled = true
+      if (!settled) segmentPointerReadForRef.current = null
+    }
+  }, [segmentPointerWanted, segmentHasAsset, numericAssetId, filePath, getAssetRecord])
+
+  const handleLoadSegmentation = useCallback(async () => {
+    if (!segmentHasAsset || segmentStoreBusy || segmentRunning) return
+    setSegmentStoreBusy('loading')
+    setError('')
+    try {
+      const saved = await loadSegmentationFromAsset(numericAssetId)
+      if (!saved) throw new Error('This mesh has no saved segmentation.')
+      if (!segmentFingerprintFits(saved.fingerprint, geometry) || saved.analysis.faceCount !== geometryFaceCount(geometry)) {
+        throw new Error('The saved segmentation was made on a different version of this mesh '
+          + '(its triangles have changed since), so it cannot be applied. Analyze again.')
+      }
+      segmentPendingOverridesRef.current = saved.overrides
+      if (saved.options) setSegmentOptions(prev => ({ ...prev, ...saved.options }))
+      setSegmentRefineBoundaries(saved.refine)
+      setSegmentation(saved.analysis)
+      setSegmentParts(saved.parts || saved.analysis.suggestedParts || 8)
+      setFeedback(`Loaded the segmentation saved ${new Date(saved.savedAt).toLocaleString()}.`)
+    } catch (err) {
+      console.error('Loading the saved segmentation failed:', err)
+      setError(err?.message || 'Loading the saved segmentation failed.')
+    } finally {
+      setSegmentStoreBusy('')
+    }
+  }, [segmentHasAsset, segmentStoreBusy, segmentRunning, numericAssetId, geometry])
+
+  // Opening the mode on a mesh that has a fitting saved segmentation brings it
+  // back by itself -- once per saved file, so Clear stays cleared.
+  useEffect(() => {
+    if (!segmentModeOpen || !segmentSavedFits || segmentation || segmentRunning || segmentStoreBusy) return undefined
+    if (segmentAutoLoadedRef.current === segmentSavedPointer.file) return undefined
+    segmentAutoLoadedRef.current = segmentSavedPointer.file
+    const timer = setTimeout(() => { handleLoadSegmentation() }, 0)
+    return () => clearTimeout(timer)
+  }, [segmentModeOpen, segmentSavedFits, segmentSavedPointer, segmentation, segmentRunning, segmentStoreBusy, handleLoadSegmentation])
+
+  const handleSaveSegmentation = useCallback(async () => {
+    if (!segmentHasAsset || !segmentation || !segmentLabels || !segmentOverrides || segmentStoreBusy) return
+    setSegmentStoreBusy('saving')
+    setError('')
+    try {
+      const fingerprint = segmentGeometryFingerprint(geometry)
+      const { blob, partCount } = await packSegmentation({
+        analysis: segmentation,
+        options: segmentOptions,
+        parts: segmentParts,
+        overrides: segmentOverrides,
+        refine: segmentRefineBoundaries,
+        labels: segmentLabels.labels,
+        count: segmentLabels.count,
+        fingerprint,
+      })
+      const pointer = await saveSegmentationToAsset(numericAssetId, {
+        blob, partCount, fingerprint, faceCount: segmentation.faceCount,
+      })
+      setSegmentSavedPointer(pointer)
+      segmentAutoLoadedRef.current = pointer.file
+      setFeedback(`Saved ${partCount} part${partCount === 1 ? '' : 's'} with the mesh (${Math.max(1, Math.round(blob.size / 1024))} KB).`)
+    } catch (err) {
+      console.error('Saving the segmentation failed:', err)
+      setError(err?.message || 'Saving the segmentation failed.')
+    } finally {
+      setSegmentStoreBusy('')
+    }
+  }, [segmentHasAsset, segmentation, segmentLabels, segmentOverrides, segmentStoreBusy, geometry,
+    segmentOptions, segmentParts, segmentRefineBoundaries, numericAssetId])
+
+  const handleForgetSegmentation = useCallback(async () => {
+    if (!segmentHasAsset || segmentStoreBusy) return
+    setSegmentStoreBusy('removing')
+    setError('')
+    try {
+      await deleteSegmentationFromAsset(numericAssetId)
+      setSegmentSavedPointer(null)
+      setFeedback('The saved segmentation was removed from this mesh.')
+    } catch (err) {
+      setError(err?.message || 'Removing the saved segmentation failed.')
+    } finally {
+      setSegmentStoreBusy('')
+    }
+  }, [segmentHasAsset, segmentStoreBusy, numericAssetId])
 
   const handleClearSegmentation = useCallback(() => {
     setSegmentation(null)
@@ -11901,6 +12092,11 @@ export default function MeshEditorPage() {
                       options: autoUvOptions, setOption: setAutoUvOption,
                       running: autoUvRunning, result: autoUvResult, progress: autoUvProgress,
                       onRun: handleRunAutoUv,
+                      followParts: autoUvFollowParts,
+                      onFollowPartsChange: setAutoUvFollowParts,
+                      savedParts: segmentSavedPointer
+                        ? { parts: segmentSavedPointer.parts, fits: segmentSavedFits }
+                        : null,
                       onKeepResult: () => setAutoUvResult(null),
                       onRevertResult: () => handleRevertMeshTool(setAutoUvResult),
                       disabled: !geometry
@@ -12015,6 +12211,13 @@ export default function MeshEditorPage() {
                       refineBoundaries: segmentRefineBoundaries,
                       onRefineBoundariesChange: setSegmentRefineBoundaries,
                       refining: segmentRefining,
+                      canSaveSegment: segmentHasAsset,
+                      savedSegment: segmentSavedPointer,
+                      savedSegmentFits: segmentSavedFits,
+                      segmentStoreBusy,
+                      onSaveSegment: handleSaveSegmentation,
+                      onLoadSegment: handleLoadSegmentation,
+                      onForgetSegment: handleForgetSegmentation,
                       partSizes: segmentPartSizes,
                       minPartFaces: segmentMinPartFaces,
                       onMinPartFacesChange: setSegmentMinPartFaces,
