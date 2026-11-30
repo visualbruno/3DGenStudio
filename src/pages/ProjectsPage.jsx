@@ -31,6 +31,16 @@ const PRESETS = [
 
 const CHANGE_LOG_ENTRIES = [
   {
+    version: 'v4.2.2',
+    date: '2026-11-30',
+    items: [
+			'Workspace - Animate: AI provider can access mesh tools',
+			'Mesh Editor: Improved Segmentation',
+			'Mesh Editor: Improved AutoUV -> Use segmentation',
+			'Mesh Editor: Fixed "Check if Watertight" in Auto Retopo'
+    ]
+  },
+  {
     version: 'v4.2.1',
     date: '2026-11-27',
     items: [
