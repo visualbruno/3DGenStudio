@@ -1628,6 +1628,39 @@
 			"Outputs": [
 				{ "Node": "4", "Name": "Save Mesh", "Type": "Mesh" }
 			]
-		}
+		},
+		{
+			"Name": "Refine Mesh with Direct3D-V3",
+			"File": "setup/Refine Mesh with Direct3D-V3.json",
+			"Inputs": [
+				{ "Node": "8", "Input": "mesh_file",  "Name": "Source Mesh", "Type": "Mesh" },
+				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "5",  "Input": "target_faces",  "Name": "Target Face Number",   "Type": "Number" },
+				{ "Node": "5",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "5",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
+				{ "Node": "5",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
+				{ "Node": "5",  "Input": "steps",  "Name": "Steps",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "6", "Name": "Save Mesh", "Type": "Mesh" }
+			]
+		},
+		{
+			"Name": "Refine Mesh with Direct3D-V3 MultiView",
+			"File": "setup/Refine Mesh with Direct3D-V3 MultiView.json",
+			"Inputs": [
+				{ "Node": "8", "Input": "mesh_file",  "Name": "Source Mesh", "Type": "Mesh" },
+				{ "Node": "1", "Input": "image",  "Name": "Front Image", "Type": "Image" },
+				{ "Node": "12", "Input": "image",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "10",  "Input": "target_faces",  "Name": "Target Face Number",   "Type": "Number" },
+				{ "Node": "10",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "10",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
+				{ "Node": "10",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
+				{ "Node": "10",  "Input": "steps",  "Name": "Steps",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "6", "Name": "Save Mesh", "Type": "Mesh" }
+			]
+		}		
 	]
 }

@@ -3,8 +3,10 @@
 //     clean topology (optionally as a watertight shell) — Mesh Editor tools,
 //     src/utils/workspaceRetopo.js;
 //   - Optimize: decimate with gltfpack, keeping UVs / texture;
-//   - Refine: rebuild the mesh's detail from a reference image with a ComfyUI
-//     workflow (Refine Mesh with Trellis2 / Hi3D — isRefineWorkflow).
+//   - Refine: rebuild the mesh's detail from a reference image — or several
+//     views (Front / Back…) when the workflow takes them — with a ComfyUI
+//     workflow (Refine Mesh with Trellis2 / Hi3D / Direct3D V3 — isRefineWorkflow).
+//     The image slots follow the chosen workflow's image inputs.
 // Every result is saved as a new VERSION of the source mesh, logged to the
 // history, and becomes the panel's source — so the tools chain.
 import { useEffect, useMemo, useState } from 'react'
@@ -13,6 +15,7 @@ import { useNotifications } from '../../context/NotificationContext'
 import { useWorkflowJobs } from '../../context/WorkflowJobsContext'
 import { assetUrl } from '../../config'
 import { createComfyExecutionId } from '../../utils/ids'
+import { createWorkflowInputNoneValue } from '../../utils/workflowFileInputs'
 import { DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS, DEFAULT_REPAIR_OPTIONS } from '../../utils/meshTools'
 import { createMeshThumbnailFile, createMeshThumbnailFileFromUrl } from '../../utils/meshThumbnail'
 import { fetchComfyWorkflows, resolveSourceReference, uploadAssetThumbnail } from '../../utils/workspaceApi'
@@ -114,15 +117,16 @@ export default function WorkspaceRetopoPanel({
   const [progress, setProgress] = useState(null)     // { frac, message }
   const [status, setStatus] = useState(null)
   const [lastResult, setLastResult] = useState(null) // { label, rows, assetId }
-  // Refine: the installed workflows, the reference image, per-workflow values.
+  // Refine: the installed workflows, the reference images (by view key — the
+  // first view is always "main"), per-workflow values.
   const [workflows, setWorkflows] = useState([])
   const [workflowsLoading, setWorkflowsLoading] = useState(true)
   const [workflowsError, setWorkflowsError] = useState('')
   const [workflowsVersion, setWorkflowsVersion] = useState(0)
-  const [refineImage, setRefineImage] = useState(null)
-  const [refineImageBusy, setRefineImageBusy] = useState(false)
+  const [refineViews, setRefineViews] = useState({})
+  const [refineViewBusy, setRefineViewBusy] = useState({})
   const [valuesByWorkflow, setValuesByWorkflow] = useState({})
-  const [imagePicker, setImagePicker] = useState(false)
+  const [imagePicker, setImagePicker] = useState(null)   // view key being picked
   const [check, setCheck] = useState(null)           // { assetId, loading, result, error }
   const [assetPicker, setAssetPicker] = useState(false)
   const [slotBusy, setSlotBusy] = useState(false)
@@ -192,7 +196,8 @@ export default function WorkspaceRetopoPanel({
     }))
   }
 
-  const busy = Boolean(running) || targetBusy || slotBusy || refineImageBusy
+  const refineLayout = refineRoles?.views?.length ? refineRoles.views : [{ key: 'main', label: 'Reference', required: true }]
+  const busy = Boolean(running) || targetBusy || slotBusy || Object.values(refineViewBusy).some(Boolean)
   const currentCheck = check && check.assetId === target?.assetId ? check : null
   const currentResult = lastResult && lastResult.assetId === target?.assetId ? lastResult : null
 
@@ -261,21 +266,23 @@ export default function WorkspaceRetopoPanel({
     }
   }
 
-  const fillRefineImage = async (load) => {
-    setRefineImageBusy(true)
+  const fillRefineView = async (key, load) => {
+    setRefineViewBusy(prev => ({ ...prev, [key]: true }))
     try {
-      setRefineImage(await load())
+      const image = await load()
+      setRefineViews(prev => ({ ...prev, [key]: image }))
       setStatus(null)
     } catch (err) {
       setStatus({ tone: 'error', message: err.message || 'Could not use that image.' })
     } finally {
-      setRefineImageBusy(false)
+      setRefineViewBusy(prev => ({ ...prev, [key]: false }))
     }
   }
 
   const refineBlocker = (() => {
     if (!refineWorkflow) return workflowsLoading ? 'Loading workflows…' : 'No refine workflow installed'
-    if (!refineImage?.sourceReference) return 'Choose the reference image'
+    const missing = refineLayout.find(view => view.required && !refineViews[view.key]?.sourceReference)
+    if (missing) return refineLayout.length === 1 ? 'Choose the reference image' : `Add the ${missing.label} view`
     return null
   })()
 
@@ -286,7 +293,7 @@ export default function WorkspaceRetopoPanel({
     const runTarget = target
     const runWorkflow = refineWorkflow
     const runRoles = refineRoles
-    const runImage = refineImage
+    const runViews = runRoles.views.map(view => ({ view, image: refineViews[view.key] || null }))
     const label = refineWorkflowLabel(runWorkflow)
     const promptId = createComfyExecutionId('comfy-prompt')
     const clientId = createComfyExecutionId('comfy-client')
@@ -306,10 +313,18 @@ export default function WorkspaceRetopoPanel({
       const seed = runRoles.seed
         ? (refine.randomSeed ? randomSeed() : Number(refineValues[runRoles.seed.id]) || 0)
         : null
+      // An empty optional view is bound to "None": the workflow keeps its own
+      // stored value, which the multi-view selector nodes skip.
+      const imageInputs = {}
+      for (const { view, image } of runViews) {
+        imageInputs[view.parameter.id] = image?.sourceReference
+          ? { source: image.sourceReference, name: image.name }
+          : createWorkflowInputNoneValue()
+      }
       const inputs = {
         ...scalarValues,
         [runRoles.mesh.id]: { source: meshRef, name: runTarget.name },
-        [runRoles.image.id]: { source: runImage.sourceReference, name: runImage.name },
+        ...imageInputs,
         ...(runRoles.faces && refineFaces ? { [runRoles.faces.id]: snapToEnums(runRoles.faces, refineFaces) } : {}),
         ...(runRoles.seed ? { [runRoles.seed.id]: seed } : {})
       }
@@ -338,9 +353,12 @@ export default function WorkspaceRetopoPanel({
         }
       }
       completeJob(promptId, { status: 'completed' })
+      const used = runViews.filter(entry => entry.image?.sourceReference)
       const rows = [
         { label: 'Workflow', value: label },
-        { label: 'Reference', value: runImage.name },
+        ...(runViews.length === 1
+          ? [{ label: 'Reference', value: used[0]?.image.name }]
+          : used.map(({ view, image }) => ({ label: `${view.label} view`, value: image.name }))),
         ...(runRoles.faces && refineFaces ? [{ label: 'Target faces', value: formatFaceCount(inputs[runRoles.faces.id]) }] : []),
         ...(seed != null ? [{ label: 'Seed', value: seed }] : [])
       ]
@@ -355,7 +373,8 @@ export default function WorkspaceRetopoPanel({
           ...(runRoles.faces && refineFaces ? { faces: inputs[runRoles.faces.id] } : {}),
           ...(seed != null ? { seed } : {}),
           values: scalarValues,
-          imageAssetId: runImage.assetId ?? null,
+          imageAssetId: used[0]?.image.assetId ?? null,
+          imageAssetIds: Object.fromEntries(used.map(({ view, image }) => [view.key, image.assetId ?? null])),
           summary: rows
         }
       })
@@ -376,22 +395,61 @@ export default function WorkspaceRetopoPanel({
 
   const useSelectedImage = selectedImageEntry ? () => imageImporters.fromEntry(selectedImageEntry) : null
 
+  const refineSlot = (view, variant, hint) => (
+    <WorkspaceImageSlot
+      key={view.key}
+      variant={variant}
+      label={variant ? view.label : undefined}
+      hint={hint}
+      value={refineViews[view.key] || null}
+      busy={Boolean(refineViewBusy[view.key])}
+      onFile={(file) => fillRefineView(view.key, () => imageImporters.fromFile(file))}
+      onDropEntry={(entry) => fillRefineView(view.key, () => imageImporters.fromEntry(entry))}
+      onPickAsset={() => setImagePicker(view.key)}
+      onUseSelected={useSelectedImage ? () => fillRefineView(view.key, useSelectedImage) : null}
+      onClear={() => setRefineViews(prev => ({ ...prev, [view.key]: null }))}
+    />
+  )
+
+  // One slot for a single-image workflow; for a multi-view one, the first
+  // view large and the others in a row, named as the workflow names them.
+  const renderRefineImages = () => {
+    if (refineLayout.length === 1) {
+      return (
+        <div className="workspace-section">
+          <div className="workspace-section__head"><span>Reference Image</span></div>
+          {refineSlot(refineLayout[0], undefined, 'The image the mesh should match — ideally the one it was generated from')}
+          <span className="workspace-hint">Rebuilds the mesh's shape and detail from the image. The result is untextured — texture it afterwards.</span>
+        </div>
+      )
+    }
+    const [main, ...others] = refineLayout
+    const optional = refineLayout.filter(view => !view.required)
+    const viewHint = view => (view.required ? 'Required' : 'Optional')
+    return (
+      <div className="workspace-section">
+        <div className="workspace-section__head">
+          <span>Reference Views</span>
+          <span className="workspace-section__aside">{refineLayout.length} views</span>
+        </div>
+        <div className="workspace-views">
+          {refineSlot(main, 'large', `${viewHint(main)} — the image the mesh should match`)}
+          <div className="workspace-views__row" style={{ gridTemplateColumns: `repeat(${others.length}, minmax(0, 1fr))` }}>
+            {others.map(view => refineSlot(view, 'small', viewHint(view)))}
+          </div>
+        </div>
+        <span className="workspace-hint">
+          The object seen from each side, rebuilt into the mesh's shape and detail. {optional.length
+            ? `${optional.map(view => view.label).join(', ')} ${optional.length === 1 ? 'is' : 'are'} optional.`
+            : 'This workflow needs every view.'} The result is untextured — texture it afterwards.
+        </span>
+      </div>
+    )
+  }
+
   const renderRefine = () => (
     <>
-      <div className="workspace-section">
-        <div className="workspace-section__head"><span>Reference Image</span></div>
-        <WorkspaceImageSlot
-          hint="The image the mesh should match — ideally the one it was generated from"
-          value={refineImage}
-          busy={refineImageBusy}
-          onFile={(file) => fillRefineImage(() => imageImporters.fromFile(file))}
-          onDropEntry={(entry) => fillRefineImage(() => imageImporters.fromEntry(entry))}
-          onPickAsset={() => setImagePicker(true)}
-          onUseSelected={useSelectedImage ? () => fillRefineImage(useSelectedImage) : null}
-          onClear={() => setRefineImage(null)}
-        />
-        <span className="workspace-hint">Rebuilds the mesh's shape and detail from the image. The result is untextured — texture it afterwards.</span>
-      </div>
+      {renderRefineImages()}
 
       <div className="workspace-section">
         <div className="workspace-section__head">
@@ -418,7 +476,7 @@ export default function WorkspaceRetopoPanel({
         </select>
         {workflowsError && <span className="workspace-hint workspace-hint--error">{workflowsError}</span>}
         {!workflowsLoading && !workflowsError && !refineWorkflows.length && (
-          <span className="workspace-hint">Install “Refine Mesh with Trellis2” or “Refine Mesh with Hi3D” from the Setup Wizard.</span>
+          <span className="workspace-hint">Install a “Refine Mesh with …” workflow (Trellis2, Hi3D, Direct3D V3) from the Setup Wizard.</span>
         )}
       </div>
 
@@ -786,10 +844,11 @@ export default function WorkspaceRetopoPanel({
           assetType="image"
           showEdits
           onSelect={(asset) => {
-            setImagePicker(false)
-            if (asset) fillRefineImage(() => imageImporters.fromAsset(asset))
+            const key = imagePicker
+            setImagePicker(null)
+            if (asset) fillRefineView(key, () => imageImporters.fromAsset(asset))
           }}
-          onClose={() => setImagePicker(false)}
+          onClose={() => setImagePicker(null)}
         />
       )}
     </div>

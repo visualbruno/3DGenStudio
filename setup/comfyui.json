@@ -98,6 +98,12 @@
       "ref": "19f7fff53d41fb6bf5b3355f0c8e3505c699ae3e"
     },
     {
+      "name": "ComfyUI-Direct3D-V3",
+      "repo": "visualbruno/ComfyUI-Direct3D-V3",
+      "ref": "c7e412bef2f2a830cfb7dc043550a8254a4817ef",
+      "hasWheels": true
+    },
+    {
       "name": "comfyui-flux2fun-controlnet",
       "repo": "visualbruno/comfyui-flux2fun-controlnet",
       "ref": "aca3a74de5723f13d77d54734ffaba2321ec5fe8"

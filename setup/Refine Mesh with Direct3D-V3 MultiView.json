@@ -1,0 +1,137 @@
+{
+  "1": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Front Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "4": {
+    "inputs": {
+      "model": "Direct3D-V3-INT8",
+      "precision": "auto",
+      "offload": "model",
+      "image_encoder": "auto"
+    },
+    "class_type": "Direct3DV3ModelLoader",
+    "_meta": {
+      "title": "Load Direct3D-V3 Model",
+      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
+      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
+    }
+  },
+  "6": {
+    "inputs": {
+      "filename_prefix": "3d/Direct3D-V3",
+      "image": "",
+      "mesh": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "SaveGLB",
+    "_meta": {
+      "title": "Save 3D Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "8": {
+    "inputs": {
+      "mesh_file": "",
+      "path": ""
+    },
+    "class_type": "Direct3DV3LoadMesh",
+    "_meta": {
+      "title": "Load Mesh",
+      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
+      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
+    }
+  },
+  "9": {
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "class_type": "InvertMask",
+    "_meta": {
+      "title": "Invert Mask",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "10": {
+    "inputs": {
+      "resolution": "1024",
+      "start_from": "512",
+      "seed": 2026,
+      "steps": 15,
+      "guidance_scale": 4,
+      "target_faces": 2000000,
+      "max_tokens": 150000,
+      "mc_threshold": -1,
+      "view_sharpness": 2,
+      "direct3d_model": [
+        "4",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ],
+      "coarse_mesh": [
+        "8",
+        0
+      ],
+      "mask": [
+        "9",
+        0
+      ],
+      "back_image": [
+        "12",
+        0
+      ],
+      "back_mask": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "Direct3DV3RefineMeshMultiview",
+    "_meta": {
+      "title": "Direct3D-V3 Refine Mesh (Multiview)",
+      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
+      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
+    }
+  },
+  "11": {
+    "inputs": {
+      "mask": [
+        "12",
+        1
+      ]
+    },
+    "class_type": "InvertMask",
+    "_meta": {
+      "title": "Invert Mask",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "12": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Back Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  }
+}

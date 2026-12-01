@@ -52,6 +52,7 @@ comm==0.2.3
 ConfigArgParse==1.7.5
 contourpy==1.3.3
 cryptography==50.0.2
+cudavoxelize @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/linux/cudavoxelize-0.1.0+torch2.11.cu128-cp313-cp313-linux_x86_64.whl
 cuda-bindings==12.9.4
 cuda-pathfinder==1.6.0
 cuda-toolkit==12.8.1
@@ -71,6 +72,7 @@ embreex==4.4.0
 executing==2.2.1
 fastjsonschema==2.22.2
 filelock==3.32.2
+fillhole_cpp @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/windows/fillhole_cpp-0.1.0+torch2.11.cu128-cp313-cp313-linux_x86_64.whl
 fire==0.7.1
 fla-core==0.5.2
 flash-linear-attention==0.5.2

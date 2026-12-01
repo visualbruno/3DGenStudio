@@ -107,20 +107,30 @@ export function resolveTextureRoles(workflow) {
 export const TEXTURE_SIZE_PRESETS = [1024, 2048, 4096, 8192]
 
 // --- Refine (Retopo module) -------------------------------------------------
-// The other side of isTexturing(): a mesh + one image in, a mesh out, and the
-// workflow is NOT about texture — it rebuilds the GEOMETRY from the image
-// ("Refine Mesh with Trellis2", "Refine Mesh with Hi3D"). Defined here, next to
-// the texture rule, so the two lists can never overlap or both miss a workflow.
+// The other side of isTexturing(): a mesh + one or more images in, a mesh out,
+// and the workflow is NOT about texture — it rebuilds the GEOMETRY from the
+// image(s) ("Refine Mesh with Trellis2", "Refine Mesh with Hi3D", "Refine Mesh
+// with Direct3D V3 MultiView" with a Front and a Back view). Defined here, next
+// to the texture rule, so the two lists can never overlap or both miss a
+// workflow.
 export function isRefineWorkflow(workflow) {
   const types = typesOf(workflow)
   return outputsMesh(workflow) && !types.includes('video')
-    && count(types, 'mesh') === 1 && count(types, 'image') === 1 && !isTexturing(workflow)
+    && count(types, 'mesh') === 1 && count(types, 'image') >= 1 && !isTexturing(workflow)
 }
 
+function refineImageCount(workflow) {
+  return count(typesOf(workflow), 'image')
+}
+
+// "Refine Mesh with Direct3D V3 MultiView" reads as "Direct3D V3 MultiView ·
+// 2 views", so it never looks like the single-image "Direct3D V3".
 export function refineWorkflowLabel(workflow) {
   const name = String(workflow?.name || '').trim()
   const stripped = name.replace(/^refine\s+mesh\s+with\s+/i, '').replace(/\s+-\s+/g, ' · ').trim()
-  return stripped || name || `Workflow ${workflow?.id ?? ''}`.trim()
+  const label = stripped || name || `Workflow ${workflow?.id ?? ''}`.trim()
+  const images = refineImageCount(workflow)
+  return images >= 2 ? `${label} · ${images} views` : label
 }
 
 export function filterRefineWorkflows(workflows = []) {
@@ -129,14 +139,32 @@ export function filterRefineWorkflows(workflows = []) {
     .sort((a, b) => refineWorkflowLabel(a).localeCompare(refineWorkflowLabel(b), undefined, { sensitivity: 'base' }))
 }
 
+// Whether a view may be left empty. An empty view keeps the workflow's own
+// stored value: the multi-view selector nodes (Trellis2SelectImagesFor…) skip
+// an empty name, but a plain LoadImage node fails on one — so a LoadImage
+// view with nothing stored is required.
+export function isOptionalView(parameter) {
+  const classType = String(parameter?.classType || '')
+  const stored = String(parameter?.defaultValue ?? '').trim()
+  return Boolean(stored) || (Boolean(classType) && !/^LoadImage/i.test(classType))
+}
+
+// The first view is keyed "main" whatever the workflow calls it, so the
+// reference image survives a switch between a single-image and a multi-view
+// workflow; the other views keep describeViews' keys (front / back / view2…).
 export function resolveRefineRoles(workflow) {
   const parameters = workflow?.parameters || []
   const numbers = parameters.filter(p => getParameterValueType(p) === 'number')
   const mesh = parameters.find(p => getParameterValueType(p) === 'mesh') || null
-  const image = parameters.find(p => getParameterValueType(p) === 'image') || null
+  const images = parameters.filter(p => getParameterValueType(p) === 'image')
+  const views = describeViews(images).map((view, index) => ({
+    ...view,
+    key: index === 0 ? 'main' : view.key,
+    required: index === 0 || !isOptionalView(view.parameter)
+  }))
   const faces = numbers.find(p => /face\s*(number|count)|target\s*faces?|^faces$/i.test(nameOf(p))) || null
   const seed = numbers.find(p => /seed/i.test(nameOf(p))) || null
-  const claimed = new Set([mesh, image, faces, seed].filter(Boolean))
+  const claimed = new Set([mesh, ...images, faces, seed].filter(Boolean))
   const advanced = parameters.filter(p => !claimed.has(p) && !['image', 'video', 'mesh'].includes(getParameterValueType(p)))
-  return { mesh, image, faces, seed, advanced }
+  return { mesh, image: views[0]?.parameter || null, views, faces, seed, advanced }
 }
