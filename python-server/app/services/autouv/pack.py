@@ -262,7 +262,20 @@ class _Shape:
         edges = e[cnt[inv.reshape(-1)] == 1]
         # no boundary (a closed piece): every edge, the interior ones cancel out
         self.edges = edges if len(edges) else e
-        self.turns = [_rot90(uv - uv.mean(axis=0), k) for k in range(4)]
+        c = uv - uv.mean(axis=0)
+        self.turns = [_rot90(c, k) for k in range(4)]
+        # A long island (a staff's shaft, a spear, a belt) also gets the two
+        # diagonals. At one texel density, an island that already spans the
+        # atlas caps the scale of EVERY island; laid corner to corner it is
+        # allowed ~1.2x more length. Placement prefers the lowest top edge, so a
+        # diagonal is only chosen once the straight turns no longer fit.
+        ext = np.ptp(c, axis=0)
+        self.long = bool(ext.min() > 0 and ext.max() / ext.min() >= _DIAG_ASPECT)
+        self.diagonal = False          # switched on by pack_shapes when it can help
+        if self.long:
+            r = np.sqrt(0.5)
+            for rot in (np.array([[r, -r], [r, r]]), np.array([[r, r], [-r, r]])):
+                self.turns.append(c @ rot.T)
         e1 = uv[faces[:, 1]] - uv[faces[:, 0]]
         e2 = uv[faces[:, 2]] - uv[faces[:, 0]]
         self.area = float(np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum() / 2)
@@ -272,6 +285,11 @@ class _Shape:
         p = (p - p.min(axis=0)) * scale
         return p, _raster(p, self.edges)
 
+
+# islands at least this elongated (bounding box, as laid out) may go diagonal
+_DIAG_ASPECT = 3.0
+# ...and only when its straight length already spans this share of the atlas
+_DIAG_SPAN = 0.8
 
 # An island whose outline has at most this many grid pixels is tested by
 # shifting the occupancy under each outline pixel (~20 us each) instead of an
@@ -304,7 +322,8 @@ def _attempt(shapes, scales, order, turns, n, pad):
     placed = [None] * len(shapes)
     for i in order:
         best = None
-        masks = [shapes[i].mask(k, scales[i]) for k in turns]
+        ks = list(turns) + ([4, 5] if shapes[i].diagonal else [])
+        masks = [shapes[i].mask(k, scales[i]) for k in ks]
         masks = [(p, m) for p, m in masks if m.shape[0] <= n and m.shape[1] <= n]
         if not masks:
             return None
@@ -456,6 +475,24 @@ def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
                           lo_hint * n if lo_hint else None)
     if found is None:
         return None
+    # Diagonals only where they can pay: a long island whose straight length
+    # already spans most of the atlas caps every island's scale. Offered to
+    # every island they cost coverage (a greedy early diagonal crowds the rest
+    # out: anime girl 53.3% -> 51.6%), so pack straight first and keep the
+    # diagonal layout only if it scales higher.
+    if len(turns) > 1:
+        s0 = found[0]
+        spans = [sh for sh in shapes
+                 if sh.long and np.ptp(sh.turns[0], axis=0).max() * s0 >= _DIAG_SPAN * n]
+        if spans:
+            for sh in spans:
+                sh.diagonal = True
+            tilted = _search_scale(shapes, np.ones(len(shapes)), turns, n, pad, s0)
+            if tilted is not None and tilted[0] > s0 * 1.02:
+                found = tilted
+            else:
+                for sh in spans:
+                    sh.diagonal = False
     s0, placed = found
     weights = np.ones(len(shapes))
     if fill_space and len(shapes) > 1:
@@ -470,8 +507,12 @@ def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
     return packed, s0 * weights * f
 
 
+_GAIN_TOL = 2e-3          # see pack(): rounding, not a real loss
+
+
 def _box_fill(packed):
-    return float(sum(np.prod(uv.max(axis=0) - uv.min(axis=0)) for uv in packed))
+    # boxes of diagonal islands overlap the others, so the sum can pass 1
+    return min(1.0, float(sum(np.prod(uv.max(axis=0) - uv.min(axis=0)) for uv in packed)))
 
 
 def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
@@ -502,8 +543,13 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
         return boxed, box_fill, info
     packed, scales = result
     gain = scales / box_scale
-    if gain.min() < 1.0:
-        # cannot happen in practice (boxes are a valid shape layout); never ship worse
+    if gain.min() < 1.0 - _GAIN_TOL:
+        # never ship worse than boxes. The tolerance matters: when one island
+        # spans the whole atlas (a staff's shaft) neither packer can scale past
+        # it, the shape search settles on exactly the box scale, and the final
+        # fit-to-square lands a hair below it -- a strict test then threw the
+        # whole layout away, fill_space growth included (a staff: every other
+        # island 1.6x bigger, discarded; coverage stayed at 32%).
         return boxed, box_fill, info
     info = {"method": "shapes", "scale_gain": float(gain.min()), "scale_gain_max": float(gain.max())}
     return packed, _box_fill(packed), info
