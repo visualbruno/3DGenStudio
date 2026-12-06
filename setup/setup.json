@@ -1661,6 +1661,18 @@
 			"Outputs": [
 				{ "Node": "6", "Name": "Save Mesh", "Type": "Mesh" }
 			]
+		},
+		{
+			"Name": "Remove Background with BEN3",
+			"File": "setup/Remove Background with BEN3.json",
+			"Inputs": [
+				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "3",  "Input": "mask_offset",  "Name": "Mask Offset",   "Type": "Number" },
+				{ "Node": "3",  "Input": "mask_blur",  "Name": "Mask Blur",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "6", "Name": "Save Image", "Type": "Image" }
+			]
 		}		
 	]
 }
