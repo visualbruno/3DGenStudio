@@ -31,6 +31,16 @@ const PRESETS = [
 
 const CHANGE_LOG_ENTRIES = [
   {
+    version: 'v4.2.3',
+    date: '2026-12-06',
+    items: [
+			'AutoUV: Improved',
+			'SetupWizard: Direct3D-V3 Refiner',
+			'SetupWizard: AlphaAnything with Flux2Klein9B',
+			'SetupWizard: Background Remover with BEN3'
+    ]
+  },
+  {
     version: 'v4.2.2',
     date: '2026-11-30',
     items: [

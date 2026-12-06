@@ -104,6 +104,10 @@ export const USER_ASSET_PREFIXES = [
   '/assets/workflows',
   '/assets/brushes',
   '/assets/paintdocs',
+  // Smart Segmentation documents. The client reads them through
+  // /api/assets/:id/segmentation, but express.static still serves the raw
+  // files here, and only a listed prefix is behind the auth gate.
+  '/assets/segmentations',
   '/assets/wiki',
   '/assets/motions',
   '/assets/animations',

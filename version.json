@@ -1,4 +1,4 @@
 {
-	"version": "4.2.2",
-	"message": "Workspace - Animate: AI provider has access to mesh tools - Improved Segmentation, AutoUV"
+	"version": "4.2.3",
+	"message": "Improved AutoUV + Direct3D-V3 Refiner + New Background Removers"
 }

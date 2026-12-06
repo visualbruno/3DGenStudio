@@ -19,6 +19,7 @@
 
 | Date | Description |
 | --- | --- |
+| **2026-12-06** | AutoUV: Improved<br>SetupWizard: Direct3D-V3 Refiner<br>SetupWizard: AlphaAnything with Flux2Klein9B<br>SetupWizard: Background Remover with BEN3 |
 | **2026-11-30** | Workspace - Animate: AI provider can access mesh tools<br>Mesh Editor: Improved Segmentation<br>Mesh Editor: Improved AutoUV -> Use segmentation<br>Mesh Editor: Fixed "Check if Watertight" in Auto Retopo |
 | **2026-11-27** | Workspace - Animate: Rig any mesh with your AI provider<br>Auto Retopo: Speed up the processing<br>Mesh Editor - Modeling: Fixed faces and vertices selection<br>SetupWizard: Added Kandinsky Image SR 2.0 upscaler |
 | **2026-11-24** | Mesh Editor: Added PBR texture generator<br>Batch Project: Added PBR Stage<br>OpenAI: Removed deprecated image models<br>Fixed bugs |
