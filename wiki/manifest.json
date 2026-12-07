@@ -43,7 +43,7 @@
       "icon": "folder_special",
       "position": 1,
       "createdAt": 1780000170819,
-      "updatedAt": 1786121112804
+      "updatedAt": 1796654404329
     },
     {
       "id": 3,
@@ -539,6 +539,78 @@
       "position": 11,
       "createdAt": 1789555769898,
       "updatedAt": 1789555769898
+    },
+    {
+      "id": 61,
+      "parentId": 2,
+      "title": "Workspace",
+      "icon": "space_dashboard",
+      "position": 4,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 62,
+      "parentId": 61,
+      "title": "Image",
+      "icon": "imagesmode",
+      "position": 0,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 63,
+      "parentId": 61,
+      "title": "Mesh",
+      "icon": "deployed_code",
+      "position": 1,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 64,
+      "parentId": 61,
+      "title": "Retopo",
+      "icon": "grid_4x4",
+      "position": 2,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 65,
+      "parentId": 61,
+      "title": "UV",
+      "icon": "view_quilt",
+      "position": 3,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 66,
+      "parentId": 61,
+      "title": "Texture",
+      "icon": "texture",
+      "position": 4,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 67,
+      "parentId": 61,
+      "title": "Rig",
+      "icon": "accessibility_new",
+      "position": 5,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
+    },
+    {
+      "id": 68,
+      "parentId": 61,
+      "title": "Animate with AI",
+      "icon": "animation",
+      "position": 6,
+      "createdAt": 1796651925843,
+      "updatedAt": 1796651925843
     }
   ]
 }
