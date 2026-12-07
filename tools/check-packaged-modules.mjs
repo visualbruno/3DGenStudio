@@ -58,11 +58,46 @@ const electronBuilder = read('electron-builder.yml');
 
 const problems = [];
 
+// Directories that ship only PIECE BY PIECE. src/ is browser code, and only a
+// handful of its files the backend imports are packaged, each named on its
+// own. A top-level match proves nothing there: any one listed src/ file made
+// "src" appear in both allowlists, which is how src/utils/glbTangents.js passed
+// this check and then crashed the packaged backend on startup
+// (ERR_MODULE_NOT_FOUND). Files under these are checked by their own path.
+const PARTIAL_DIRECTORIES = ['src'];
+
+// Every source path a COPY line names (everything but the flags and the
+// destination), so a file counts as copied when it, or a directory holding it,
+// is one of them.
+const dockerSources = new Set(dockerfile.split('\n')
+  .map(line => line.trim())
+  .filter(line => /^COPY\s/i.test(line) && !/--from=/i.test(line))
+  .flatMap(line => line.split(/\s+/).slice(1, -1).filter(token => !token.startsWith('--')))
+  .map(token => token.replace(/^\.\//, '').replace(/\/$/, '')));
+const electronLines = new Set(electronBuilder.split('\n').map(line => line.trim()));
+// The path itself and every directory above it, nearest first.
+const selfAndParents = module => module.split('/').map((_, i, parts) => parts.slice(0, parts.length - i).join('/'));
+
 for (const module of modules) {
   // Both allowlists work at the top-level entry: a file, or a directory such
   // as mcp/ that is included wholesale.
   const entry = module.split('/')[0];
   const isDirectory = module.includes('/');
+
+  if (PARTIAL_DIRECTORIES.includes(entry)) {
+    const paths = selfAndParents(module);
+    if (!paths.some(p => dockerSources.has(p))) {
+      problems.push(`${module} — not copied by any COPY line in Dockerfile (add "COPY --chown=node:node ${module} ./${path.posix.dirname(module)}/")`);
+    }
+    if (!dockerignore.includes(`!${entry}`)) {
+      problems.push(`${module} — missing from .dockerignore (add "!${entry}/")`);
+    }
+    const covered = paths.some((p, i) => (i === 0 ? electronLines.has(`- ${p}`) : electronLines.has(`- ${p}/**/*`) || electronLines.has(`- ${p}/**`)));
+    if (!covered) {
+      problems.push(`${module} — missing from files: in electron-builder.yml (add "  - ${module}")`);
+    }
+    continue;
+  }
 
   if (!dockerfile.includes(entry)) {
     problems.push(`${module} — missing from the COPY line in Dockerfile`);

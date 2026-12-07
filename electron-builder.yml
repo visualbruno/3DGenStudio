@@ -128,6 +128,11 @@ files:
   # exactly as the Mesh Editor's Texture > PBR does in the browser. batch/
   # actions.js imports it too, so without it the backend dies at startup.
   - src/utils/pbrFromAlbedo.js
+  # MikkTSpace tangents for normal-mapped GLBs, the fourth exception: its only
+  # import is the meshoptimizer package (a production dependency), and batch/
+  # glbTangents.js runs it on the SERVER for the Bake and PBR stages, exactly as
+  # exportGlb does in the browser. Missing, the backend dies at startup.
+  - src/utils/glbTangents.js
   - version.json
   - package.json
   # Licences shown in-app. META-LLAMA-3-LICENSE is not documentation: the motion
