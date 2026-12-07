@@ -14,6 +14,7 @@ import { AnimationClip, AnimationMixer, Box3, Matrix4, Quaternion, QuaternionKey
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { addTangentsToGlb } from './glbTangents'
 import { resourceUrl } from '../config'
 
 // The reference species. `glbs` are loaded and their clips concatenated; for
@@ -893,7 +894,8 @@ export function exportAnimatedGlb({ scene, clips }) {
           reject(new Error('Failed to export the animated mesh as a binary GLB.'))
           return
         }
-        resolve(new Blob([result], { type: 'model/gltf-binary' }))
+        // MikkTSpace tangents for any normal-mapped primitive — see glbTangents.js.
+        addTangentsToGlb(result).then(({ buffer }) => resolve(new Blob([buffer], { type: 'model/gltf-binary' })), reject)
       },
       err => reject(err instanceof Error ? err : new Error('Failed to export the animated mesh.')),
       { binary: true, onlyVisible: false, animations }

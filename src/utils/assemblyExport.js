@@ -19,6 +19,7 @@ import { rebindClipForExport } from './animationLibrary'
 import { removeMaskedFaces } from './assemblyHiddenFaces'
 import { planAtlas } from './assemblyAtlas'
 import { bakeAtlases, buildAtlasedGeometry } from './assemblyAtlasBake'
+import { addTangentsToGlb } from './glbTangents'
 
 /**
  * The geometry to save for one piece: its preview when it has been fitted or
@@ -155,7 +156,9 @@ async function exportGroup(group, baseName, animations = []) {
   // scene and disposing them would blank the viewport.
   for (const child of group.children) child.geometry?.dispose?.()
   group.clear()
-  return new File([buffer], `${sanitize(baseName)}.glb`, { type: 'model/gltf-binary' })
+  // MikkTSpace tangents for the normal-mapped pieces — see glbTangents.js.
+  const { buffer: withTangents } = await addTangentsToGlb(buffer)
+  return new File([withTangents], `${sanitize(baseName)}.glb`, { type: 'model/gltf-binary' })
 }
 
 /**

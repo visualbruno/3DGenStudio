@@ -38,6 +38,7 @@ import {
 } from './actions.js';
 import { prepareFlattenGlb } from './flatten.js';
 import { dropUnusedTextures } from './gltfTextures.js';
+import { addMissingTangents } from './glbTangents.js';
 
 // Below this the bake reached too little of the UV layout to be what was meant —
 // the same line the Mesh Editor draws (BAKE_COVERAGE_COMPLETE).
@@ -671,6 +672,9 @@ export function applyBakedMapsToGlb(glbBuffer, maps, { ormChannels = [] } = {}) 
 
   const binary = dropUnusedTextures(json, Buffer.concat(parts));
   json.buffers[0].byteLength = binary.length;
-  return { buffer: serializeGlb(json, binary), applied };
+  const glb = serializeGlb(json, binary);
+  // The bake's normal map is in Blender's MikkTSpace frame; writing that frame
+  // into the file is what makes every viewer shade it as baked (glbTangents.js).
+  return { buffer: maps.normal ? addMissingTangents(glb).buffer : glb, applied };
 }
 

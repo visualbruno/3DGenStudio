@@ -20,6 +20,7 @@ import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { createCanvasTexture } from './meshTexturing'
 import { setGltfNormalMap } from './normalMapConvention'
+import { addTangentsToGlb } from './glbTangents'
 
 // ---------------------------------------------------------------------------
 // Replaying the hierarchy
@@ -1001,7 +1002,8 @@ export function exportPartsToGlb(parts, palette, baseName = 'mesh', {
           reject(new Error('Failed to export the parts as a binary GLB file.'))
           return
         }
-        resolve(new Blob([result], { type: 'model/gltf-binary' }))
+        // MikkTSpace tangents for the normal-mapped parts — see glbTangents.js.
+        addTangentsToGlb(result).then(({ buffer }) => resolve(new Blob([buffer], { type: 'model/gltf-binary' })), reject)
       },
       error => {
         release()

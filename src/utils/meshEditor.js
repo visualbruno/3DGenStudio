@@ -8,6 +8,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
 import { buildRiggedObject } from './meshRig'
+import { dropLoadedTangents } from './normalMapConvention'
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION } from 'three-bvh-csg'
 
 if (THREE.BufferGeometry.prototype.computeBoundsTree !== computeBoundsTree) {
@@ -352,7 +353,9 @@ export function parseGlbScene(arrayBuffer) {
           // FBXLoader use — extractRigFromObject reads them from there, so a
           // GLB parsed here keeps its animations instead of dropping them.
           if (gltf?.animations?.length) scene.animations = gltf.animations
-          resolve(scene)
+          // The editor adopts these materials onto its own tangent-less
+          // geometry (adoptRiggedTexturable) — see dropLoadedTangents.
+          resolve(dropLoadedTangents(scene))
         },
         error => reject(error instanceof Error ? error : new Error('Failed to parse the returned GLB mesh.')),
       )

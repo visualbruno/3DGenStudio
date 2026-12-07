@@ -72,7 +72,7 @@ embreex==4.4.0
 executing==2.2.1
 fastjsonschema==2.22.2
 filelock==3.32.2
-fillhole_cpp @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/windows/fillhole_cpp-0.1.0+torch2.11.cu128-cp313-cp313-linux_x86_64.whl
+fillhole_cpp @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/linux/fillhole_cpp-0.1.0+torch2.11.cu128-cp313-cp313-linux_x86_64.whl
 fire==0.7.1
 fla-core==0.5.2
 flash-linear-attention==0.5.2

@@ -318,6 +318,60 @@ test('baked maps land in the material, factors reset where a map now drives them
   assert.ok(json.buffers[0].byteLength <= bin.length);
 });
 
+test('a baked normal map brings MikkTSpace tangents with it; other maps do not', () => {
+  // A unit quad with normals and UVs — what a real low poly carries, and what
+  // tinyGlb leaves out (tangents need both, so tinyGlb bakes stay untouched).
+  const floats = [
+    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, // POSITION
+    0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, // NORMAL
+    0, 1, 1, 1, 1, 0, 0, 0 // TEXCOORD_0
+  ];
+  const bin = Buffer.concat([Buffer.from(new Float32Array(floats).buffer), Buffer.from(new Uint16Array([0, 1, 2, 0, 2, 3]).buffer)]);
+  const quad = serializeGlb({
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 48 },
+      { buffer: 0, byteOffset: 48, byteLength: 48 },
+      { buffer: 0, byteOffset: 96, byteLength: 32 },
+      { buffer: 0, byteOffset: 128, byteLength: 12 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 2, componentType: 5126, count: 4, type: 'VEC2' },
+      { bufferView: 3, componentType: 5123, count: 6, type: 'SCALAR' }
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
+    materials: [{ name: 'Low' }],
+    nodes: [{ mesh: 0 }],
+    scenes: [{ nodes: [0] }],
+    scene: 0
+  }, bin);
+
+  const withNormal = parseGlb(applyBakedMapsToGlb(quad, { normal: png('normal'), ao: png('ao') }).buffer);
+  const primitive = withNormal.json.meshes[0].primitives[0];
+  assert.ok(primitive.attributes.TANGENT !== undefined, 'the normal-mapped primitive gained TANGENT');
+  const tangent = withNormal.json.accessors[primitive.attributes.TANGENT];
+  assert.equal(tangent.count, 4);
+  assert.equal(tangent.type, 'VEC4');
+  const view = withNormal.json.bufferViews[tangent.bufferView];
+  // Copied out: a Buffer slice is a view, and its .buffer is the whole file.
+  const values = new Float32Array(Uint8Array.from(withNormal.bin.subarray(view.byteOffset, view.byteOffset + view.byteLength)).buffer);
+  for (let i = 0; i < 4; i++) {
+    // U along +X; glTF's bitangent (image up = decreasing V = +Y) needs w = +1.
+    assert.deepEqual([...values.subarray(i * 4, i * 4 + 4)].map(v => Math.round(v * 1e4) / 1e4), [1, 0, 0, 1]);
+  }
+  // The maps the bake attached are still there, images intact.
+  assert.equal(withNormal.json.materials[0].normalTexture.index !== undefined, true);
+  const normalImage = withNormal.json.images[withNormal.json.textures[withNormal.json.materials[0].normalTexture.index].source];
+  const imageView = withNormal.json.bufferViews[normalImage.bufferView];
+  assert.equal(withNormal.bin.subarray(imageView.byteOffset, imageView.byteOffset + imageView.byteLength).toString('latin1'), png('normal').toString('latin1'));
+
+  const aoOnly = parseGlb(applyBakedMapsToGlb(quad, { ao: png('ao') }).buffer);
+  assert.equal(aoOnly.json.meshes[0].primitives[0].attributes.TANGENT, undefined, 'no normal map, no tangents');
+});
+
 test('the texture a baked map replaces is dropped from the file, one still in use is kept', () => {
   // A low poly that already has an albedo and an emissive map, as a textured
   // Optimize result does.

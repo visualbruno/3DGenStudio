@@ -9,6 +9,8 @@ import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
 import { buildRiggedObject } from './meshRig'
+import { addTangentsToGlb } from './glbTangents'
+import { dropLoadedTangents } from './normalMapConvention'
 
 if (THREE.BufferGeometry.prototype.computeBoundsTree !== computeBoundsTree) {
   THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree
@@ -584,7 +586,9 @@ export async function loadMeshRootFromUrl(url) {
     // clips are dropped at load and a rigged, animated base exports with its
     // skeleton but no motion.
     if (root && gltf?.animations?.length) root.animations = gltf.animations
-    return root
+    // The editor keeps these materials but swaps in its own tangent-less
+    // editable geometry — see dropLoadedTangents.
+    return dropLoadedTangents(root)
   }
 
   if (extension === '.obj') {
@@ -809,7 +813,8 @@ function exportObjectToGlb(object) {
           return
         }
 
-        resolve(result)
+        // MikkTSpace tangents for any normal-mapped primitive — see glbTangents.js.
+        addTangentsToGlb(result).then(({ buffer }) => resolve(buffer), reject)
       },
       error => {
         reject(error instanceof Error ? error : new Error('Failed to export the mesh as GLB.'))

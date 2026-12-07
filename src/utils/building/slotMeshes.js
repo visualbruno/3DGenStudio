@@ -18,6 +18,7 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { referenceListKeys } from '../../../building/doc.js'
 import { normalise } from './meshNormalise.js'
+import { dropLoadedTangents } from '../normalMapConvention.js'
 import {
   SLOT_TRIANGLE_BUDGET, keepsModel, simplifyToBudget, slotUsage, targetTriangles,
   totalInstances, triangleCount,
@@ -30,7 +31,9 @@ const loader = new GLTFLoader()
 async function loadGeometry(url, rotation = null) {
   try {
     const gltf = await loader.loadAsync(url)
-    return normalise(gltf.scene, rotation)
+    // normalise keeps the material but rebuilds the geometry from position,
+    // normal and uv - see dropLoadedTangents for why the sign has to follow.
+    return normalise(dropLoadedTangents(gltf.scene), rotation)
   } catch {
     return null
   }

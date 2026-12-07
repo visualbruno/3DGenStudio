@@ -45,6 +45,7 @@ import {
 import { parseGlb, serializeGlb } from '../meshPivot.js';
 import { imageBytes, readFloat, readRaw, triangleList } from './flatten.js';
 import { dropUnusedTextures } from './gltfTextures.js';
+import { addMissingTangents } from './glbTangents.js';
 
 const { PNG } = pngjs;
 
@@ -416,8 +417,11 @@ export function applyPbrFromAlbedoToGlb(glbBuffer, options = {}, { onProgress } 
     delight && 'de-lit albedo'
   ].filter(Boolean);
 
+  const glb = serializeGlb(json, binary);
   return {
-    buffer: serializeGlb(json, binary),
+    // A generated normal map gets the MikkTSpace frame engines read it in — the
+    // same tangents the Mesh Editor's export writes (glbTangents.js).
+    buffer: o.maps.normal ? addMissingTangents(glb).buffer : glb,
     stats: {
       maps,
       textures: processed,

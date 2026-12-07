@@ -9,7 +9,8 @@ import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import { PLYExporter } from 'three/examples/jsm/exporters/PLYExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { API_BASE } from '../config'
-import { setGltfNormalMap } from './normalMapConvention'
+import { dropLoadedTangents, setGltfNormalMap } from './normalMapConvention'
+import { addTangentsToGlb } from './glbTangents'
 
 // kind 'local'  — serialized in the browser with three.js exporters. GLB is
 // special-cased by the export dialog: a .glb source asset is copied
@@ -96,7 +97,9 @@ export async function loadObject3DFromUrl(url) {
     // hand them to GLTFExporter — otherwise animated assets re-export silently
     // stripped of their animations.
     scene.animations = Array.isArray(gltf.animations) ? gltf.animations : []
-    return scene
+    // Callers rebuild and re-export these meshes; exportGlb recomputes the
+    // tangents for whatever geometry is current then (normalMapConvention.js).
+    return dropLoadedTangents(scene)
   }
 
   if (extension === '.obj') {
@@ -191,6 +194,12 @@ async function textureToPngBlob(texture, channel = null) {
 // the exporter takes the min of the image's own size and this). It is how an LOD
 // level honours a requested texture resolution without a bake: LOD0's UVs are the
 // source's, so its textures only ever need to be resampled smaller.
+//
+// Every normal-mapped primitive leaves with MikkTSpace tangents — the frame the
+// app's Blender bakes were made in — so viewers that would otherwise improvise
+// one (three.js among them) shade the map as it was baked. Added to the written
+// bytes rather than the scene: see glbTangents.js. A file that cannot take them
+// is written as it would have been without.
 function exportGlb(object, base, maxTextureSize = Infinity) {
   return new Promise((resolve, reject) => {
     new GLTFExporter().parse(
@@ -200,7 +209,9 @@ function exportGlb(object, base, maxTextureSize = Infinity) {
           reject(new Error('Failed to export the mesh as a binary GLB file.'))
           return
         }
-        resolve([{ filename: `${base}.glb`, blob: new Blob([result], { type: 'model/gltf-binary' }) }])
+        addTangentsToGlb(result).then(({ buffer }) => {
+          resolve([{ filename: `${base}.glb`, blob: new Blob([buffer], { type: 'model/gltf-binary' }) }])
+        }, reject)
       },
       error => reject(error instanceof Error ? error : new Error('Failed to export the mesh as GLB.')),
       // Loader-produced clips are already node-name-addressed, so they need no
@@ -433,7 +444,7 @@ export async function loadGlbBlob(blob) {
       throw new Error('The generated glTF contained no scene.')
     }
     scene.animations = Array.isArray(gltf.animations) ? gltf.animations : []
-    return scene
+    return dropLoadedTangents(scene)
   } finally {
     URL.revokeObjectURL(url)
   }

@@ -1673,6 +1673,21 @@
 			"Outputs": [
 				{ "Node": "6", "Name": "Save Image", "Type": "Image" }
 			]
-		}		
+		},
+		{
+			"Name": "Remove Background with BEN3 Cropped",
+			"File": "setup/Remove Background with BEN3 Cropped.json",
+			"Inputs": [
+				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "3",  "Input": "mask_offset",  "Name": "Mask Offset",   "Type": "Number" },
+				{ "Node": "3",  "Input": "mask_blur",  "Name": "Mask Blur",   "Type": "Number" },
+				{ "Node": "7",  "Input": "mode",  "Name": "Crop Mode",   "Type": "String", "Enums":["crop","crop square"] },
+				{ "Node": "7",  "Input": "padding",  "Name": "Crop Padding",   "Type": "Number" },
+				{ "Node": "7",  "Input": "threshold",  "Name": "Crop Threshold",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "6", "Name": "Save Image", "Type": "Image" }
+			]
+		}
 	]
 }

@@ -1,0 +1,85 @@
+{
+  "1": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "2": {
+    "inputs": {
+      "checkpoint": "ben3.pth",
+      "precision": "auto",
+      "image_size": 1024
+    },
+    "class_type": "BEN3ModelLoader",
+    "_meta": {
+      "title": "Load BEN3 Model",
+      "cnr_id": "comfyui-ben3",
+      "aux_id": "visualbruno/ComfyUI-BEN3",
+      "ver": "be269b84610f62eeab4281c407d099ccaf175a8f"
+    }
+  },
+  "3": {
+    "inputs": {
+      "background": "alpha",
+      "background_color": "#00FF00",
+      "hypothesis": "auto (classifier)",
+      "batch_size": 4,
+      "mask_threshold": 0,
+      "mask_offset": 0,
+      "mask_blur": 0,
+      "invert_mask": false,
+      "ben3_model": [
+        "2",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "BEN3RemoveBackground",
+    "_meta": {
+      "title": "BEN3 Remove Background",
+      "cnr_id": "comfyui-ben3",
+      "aux_id": "visualbruno/ComfyUI-BEN3",
+      "ver": "be269b84610f62eeab4281c407d099ccaf175a8f"
+    }
+  },
+  "6": {
+    "inputs": {
+      "images": [
+        "7",
+        0
+      ]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "Preview Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.46.0"
+    }
+  },
+  "7": {
+    "inputs": {
+      "mode": "crop",
+      "padding": 0,
+      "threshold": 0.02,
+      "image": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "BEN3Crop",
+    "_meta": {
+      "title": "BEN3 Crop",
+      "cnr_id": "comfyui-ben3",
+      "ver": "7bc7af864cdf3db96eda9e2707d52fff057162f3"
+    }
+  }
+}
