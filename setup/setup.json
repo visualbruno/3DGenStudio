@@ -1226,7 +1226,52 @@
 					]
 				}	
 			]
-		}
+		},
+		{
+			"Name": "Ideogram 4.6 Dev",
+			"DiffusionModels": {
+				"INT8":   { "FileName": "ideogram_4.6_int8_convrot.safetensors",   "Url": "https://huggingface.co/visualbruno/Ideogram-4.6-dev-Comfy/resolve/main/ideogram_4.6_int8_convrot.safetensors?download=true",   "Size": 9.59 }
+			},
+			"VAE":         [{ "FileName": "flux2-vae.safetensors",            "Url": "https://huggingface.co/visualbruno/Ideogram-4.6-dev-Comfy/resolve/main/flux2-vae.safetensors?download=true",                          "Size": 0.34 }],
+			"TextEncoder": [
+				{ "FileName": "qwen3vl_8b_int8_convrot.safetensors", "Url": "https://huggingface.co/visualbruno/Ideogram-4.6-dev-Comfy/resolve/main/qwen3vl_8b_int8_convrot.safetensors?download=true",          "Size": 9.35 }
+			],
+			"LoRA":[
+				{ "FileName": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors", "Url": "https://huggingface.co/visualbruno/Ideogram-4.6-dev-Comfy/resolve/main/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors?download=true",          "Size": 0.84 }
+			],			
+			"Workflows": [
+				{
+					"Name": "Gen Image with Ideogram 4.6",
+					"File": "setup/Gen Image with Ideogram 4.6.json",
+					"Inputs": [
+						{ "Node": "5", "Input": "value",  "Name": "Prompt", "Type": "String" },
+						{ "Node": "6", "Input": "value",  "Name": "Prompt Rewriter",   "Type": "Boolean" },
+						{ "Node": "58", "Input": "value", "Name": "Seed",  "Type": "Number" },
+						{ "Node": "15", "Input": "steps", "Name": "Steps",  "Type": "Number" },
+						{ "Node": "17",  "Input": "batch_size", "Name": "Number of Images to Generate",  "Type": "Number" },
+						{ "Node": "55",  "Input": "value", "Name": "Width",  "Type": "Number" },
+						{ "Node": "56",  "Input": "value", "Name": "Height",  "Type": "Number" }
+					],
+					"Outputs": [
+						{ "Node": "57", "Name": "Save Image", "Type": "Image" }
+					]
+				},
+				{
+					"Name": "Edit Image with Ideogram 4.6",
+					"File": "setup/Edit Image with Ideogram 4.6.json",
+					"Inputs": [
+						{ "Node": "55", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+						{ "Node": "5", "Input": "value",  "Name": "Prompt", "Type": "String" },
+						{ "Node": "6", "Input": "value",  "Name": "Prompt Rewriter",   "Type": "Boolean" },
+						{ "Node": "91", "Input": "value",  "Name": "Seed",   "Type": "Number" },
+						{ "Node": "15", "Input": "steps", "Name": "Steps",  "Type": "Number" }
+					],
+					"Outputs": [
+						{ "Node": "90", "Name": "Save Image", "Type": "Image" }
+					]
+				}				
+			]
+		}		
 	],
 	"OtherWorkflows":[
 		{
