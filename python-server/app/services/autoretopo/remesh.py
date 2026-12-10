@@ -11,12 +11,11 @@ edge-length, we run a short calibration loop: estimate L from the area budget, t
 rescale L by sqrt(actual/target) and remesh again. Two passes land within a few
 percent of the requested budget on typical meshes.
 
-If a `quadriflow` binary is on PATH it can be used instead (field-aligned pure-quad
-output); otherwise we optionally post-process tris into quad-dominant topology with
-MeshLab's curvature-aware pairing.
+Quad-dominant output is a separate remesh, not a post-process of this one: see
+quadremesh.py (AutoRemesher). Pairing these triangles into quads - what the quads
+option did until 2026-12-10 - left about half the vertices irregular.
 """
 from __future__ import annotations
-import shutil, subprocess, tempfile, os
 import numpy as np
 import trimesh
 import pymeshlab as ml
@@ -251,39 +250,3 @@ def clean_slivers(V, F, min_quality=0.02):
     m.update_faces(keep)
     m.remove_unreferenced_vertices()
     return np.ascontiguousarray(m.vertices), np.ascontiguousarray(m.faces.astype(np.int64))
-
-
-def to_quad_dominant(V, F):
-    ms = ml.MeshSet()
-    ms.add_mesh(ml.Mesh(np.asarray(V, float), np.asarray(F, np.int64)))
-    # align edges to curvature first, then pair triangles into quads
-    try:
-        ms.meshing_edge_flip_by_curvature_optimization(iterations=2)
-    except Exception:
-        pass
-    ms.meshing_tri_to_quad_by_smart_triangle_pairing()
-    mm = ms.current_mesh()
-    # pymeshlab stores quads as two coplanar tris with a face-flag; expose polygonal
-    # faces if available, else return the (quad-paired) triangle matrix.
-    try:
-        polys = mm.polygonal_face_list()
-        return np.asarray(mm.vertex_matrix()), polys
-    except Exception:
-        return np.asarray(mm.vertex_matrix()), np.asarray(mm.face_matrix())
-
-
-def quadriflow_available():
-    return shutil.which("quadriflow") is not None
-
-
-def quadriflow_remesh(V, F, target_faces):
-    """Optional: use an external QuadriFlow binary for field-aligned pure quads."""
-    if not quadriflow_available():
-        raise RuntimeError("quadriflow binary not found on PATH")
-    with tempfile.TemporaryDirectory() as d:
-        inp, out = os.path.join(d, "in.obj"), os.path.join(d, "out.obj")
-        trimesh.Trimesh(V, F, process=False).export(inp)
-        subprocess.run(["quadriflow", "-i", inp, "-o", out,
-                        "-f", str(int(target_faces))], check=True)
-        m = trimesh.load(out, process=False)
-    return np.asarray(m.vertices), np.asarray(m.faces)

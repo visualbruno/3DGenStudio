@@ -7,7 +7,13 @@
     print(result.metrics)
 
 Pipeline: ingest -> watertight shell -> field-adaptive remesh -> silhouette
-projection -> (optional mirror) -> (optional quad) -> metrics.
+projection -> (optional mirror) -> (optional quad remesh + guard) -> metrics.
+
+With quads on, the triangle result is still built in full: the quad remesh
+(AutoRemesher, see quadremesh.py) runs on the same shell and replaces it only
+when it passes the guard in `_quad_stage`. Mirror is skipped then - the quad
+remesher has no symmetry option, and folding a quad mesh across a plane would
+cut its quads into triangles.
 """
 from __future__ import annotations
 import time
@@ -15,19 +21,21 @@ import numpy as np
 import trimesh
 
 from .config import RetopoConfig
-from . import ingest, shell, remesh, project, metrics, meshutil, gpu, mirror
+from . import ingest, shell, remesh, project, metrics, meshutil, gpu, mirror, quadremesh
 
 
 class RetopoResult:
     def __init__(self, original, mesh, metrics_dict, timings, config, quad_faces=None,
-                 mirror_info=None):
+                 mirror_info=None, quad_info=None):
         self.original = original
         self.mesh = mesh                  # trimesh.Trimesh (triangles)
         self.metrics = metrics_dict
         self.timings = timings
         self.config = config
-        self.quad_faces = quad_faces      # list of polygonal faces if quads requested
+        self.quad_faces = quad_faces      # (sides, idx) polygons over mesh.vertices when the
+                                          # quad result was kept, else None
         self.mirror_info = mirror_info    # mirror.apply() report, None when mirror is off
+        self.quad_info = quad_info        # _quad_stage() report, None when quads is off
 
     def export(self, path: str):
         self.mesh.export(path)
@@ -62,6 +70,12 @@ class AutoRetopo:
                     pass
 
         t0 = time.time()
+        # Where each stage starts on the progress bar. The quad stage (up to three
+        # AutoRemesher runs) is the long one when it is on, so it gets the room.
+        at = ({"shell": 0.05, "remesh": 0.20, "project": 0.36, "mirror": 0.42,
+               "quad": 0.45, "quad_end": 0.93, "metrics": 0.95} if cfg.quads else
+              {"shell": 0.08, "remesh": 0.38, "project": 0.72, "mirror": 0.86,
+               "quad": 0.90, "quad_end": 0.90, "metrics": 0.95})
 
         report("ingest", 0.02, "Loading mesh")
         if isinstance(path_or_mesh, str):
@@ -77,7 +91,7 @@ class AutoRetopo:
         t0 = time.time()
         backend = gpu.resolve_backend(cfg.device)   # cached probe; also used for the UI message
         report("shell",
-               0.08,
+               at["shell"],
                (f"Building watertight shell ({backend.name})" if cfg.watertight
                 else "Preparing surface"))
         if cfg.watertight:
@@ -99,7 +113,7 @@ class AutoRetopo:
 
         # Stage 2: clean topology
         t0 = time.time()
-        report("remesh", 0.38, "Building clean topology")
+        report("remesh", at["remesh"], "Building clean topology")
         # Pre-decimate very large inputs so remeshing stays fast and robust. Only in
         # feature mode (its purpose: huge hard-surface scans); on fragmented organic
         # meshes it chews component boundaries and the remesher then can't coarsen.
@@ -107,6 +121,7 @@ class AutoRetopo:
             V, F = remesh.pre_decimate(V, F, cfg.work_face_cap, verbose=cfg.verbose)
             self._log(f"[pre-decimate] {len(F)} faces")
 
+        base_V, base_F = V, F   # what the quad remesher starts from, too
         feat = cfg.preserve_features
         V, F = remesh.isotropic_remesh(
             V, F, cfg.target_faces, adaptive=cfg.adaptive, iters=cfg.remesh_iters,
@@ -137,7 +152,7 @@ class AutoRetopo:
                                           ("Warp", gpu.warp_cuda_available())) if ok]
         proj_backend = (f"GPU ({' + '.join(proj_gpu)})"
                         if (do_project and cfg.device != "cpu" and proj_gpu) else "CPU")
-        report("project", 0.72,
+        report("project", at["project"],
                f"Projecting to surface ({proj_backend})" if do_project else "Projecting to surface")
         if do_project:
             self._log(f"[project] backend={proj_backend}")
@@ -155,9 +170,12 @@ class AutoRetopo:
 
         # Stage 3b (optional): mirror-symmetric output, on the finished surface
         mirror_info = None
-        if cfg.mirror and cfg.mirror != "off":
+        if cfg.mirror and cfg.mirror != "off" and cfg.quads:
+            mirror_info = {"applied": False, "axis": None,
+                           "reason": "not available with Quad-dominant (the quad remesher has no symmetry)"}
+        elif cfg.mirror and cfg.mirror != "off":
             t0 = time.time()
-            report("mirror", 0.86, "Mirroring")
+            report("mirror", at["mirror"], "Mirroring")
             V, F, mirror_info = mirror.apply(V, F, original, axis=cfg.mirror,
                                              max_cost=cfg.mirror_max_cost, seal=seal)
             self._log(f"[mirror] " + (f"across {mirror_info['axis'].upper()}, "
@@ -168,21 +186,20 @@ class AutoRetopo:
         result_mesh = trimesh.Trimesh(V, F, process=False)
         result_mesh.fix_normals()
 
-        # Stage 4 (optional): quad-dominant conversion
-        quad_faces = None
-        t0 = time.time()
+        # Stage 4 (optional): quad remesh, kept only if it passes the guard
+        quad_faces, quad_info = None, None
         if cfg.quads:
-            report("quad", 0.90, "Quad-dominant conversion")
-            try:
-                Vq, quad_faces = remesh.to_quad_dominant(V, F)
-                self._log(f"[quad] quad-dominant conversion -> {len(quad_faces)} polys")
-            except Exception as e:
-                self._log(f"[quad] conversion failed ({e}); keeping triangles")
-        t["quad"] = time.time() - t0
+            t0 = time.time()
+            quad_info, quad_out = self._quad_stage(
+                base_V, base_F, original, result_mesh, do_project,
+                lambda frac, msg: report("quad", at["quad"] + (at["quad_end"] - at["quad"]) * frac, msg))
+            if quad_out is not None:
+                result_mesh, quad_faces = quad_out
+            t["quad"] = time.time() - t0
 
         # Stage 5: metrics
         t0 = time.time()
-        report("metrics", 0.95, "Computing metrics")
+        report("metrics", at["metrics"], "Computing metrics")
         m = metrics.compute_all(original, result_mesh)
         t["metrics"] = time.time() - t0
         t["total"] = sum(t.values())
@@ -190,4 +207,123 @@ class AutoRetopo:
                   f"hausdorff={m['fidelity']['hausdorff_pct_diag']:.2f}% diag | "
                   f"well-shaped tris={m['triangle_quality']['pct_well_shaped']:.0f}%")
 
-        return RetopoResult(original, result_mesh, m, t, cfg.to_dict(), quad_faces, mirror_info)
+        return RetopoResult(original, result_mesh, m, t, cfg.to_dict(), quad_faces, mirror_info,
+                            quad_info)
+
+    def _quad_stage(self, V0, F0, original, tri_mesh, do_project, report):
+        """AutoRemesher on the same base as the triangle path, cleaned up and
+        projected like it, then judged against the triangle result.
+
+        Returns (info, None) to keep the triangles, or
+        (info, (triangulated quad mesh, (sides, idx))) to use the quads."""
+        cfg = self.cfg
+        target_quads = max(25, int(cfg.target_faces) // 2)   # the budget is in triangles
+        info = {"requested": True, "applied": False, "engine": "autoremesher",
+                "target_quads": target_quads}
+        report(0.0, "Quad remeshing")
+        try:
+            Vq, sides, idx, cal = quadremesh.remesh_to_budget(
+                V0, F0, target_quads, passes=cfg.quad_calibrate_passes,
+                progress=lambda f, msg: report(0.85 * f, msg), log=self._log,
+                adaptivity=cfg.quad_adaptivity, anisotropy=cfg.quad_anisotropy,
+                sharp_edge_deg=cfg.quad_sharp_angle)
+        except quadremesh.QuadRemeshUnavailable as e:
+            info.update(available=False, reason=str(e))
+            self._log(f"[quad] unavailable: {e}")
+            return info, None
+        except quadremesh.QuadRemeshFailed as e:
+            info.update(reason=str(e))
+            self._log(f"[quad] {e}")
+            return info, None
+        info.update(cal)
+
+        report(0.86, "Cleaning up quads")
+        sides, idx, duplicates = quadremesh.drop_duplicates(Vq, sides, idx)
+        Vq, sides, idx, debris = quadremesh.drop_debris(Vq, sides, idx)
+        debris += duplicates
+        holes = 0
+        if cfg.watertight:
+            Vq, sides, idx, holes = quadremesh.seal_holes(Vq, sides, idx)
+        info.update(debris_dropped=debris, holes_closed=holes)
+        if len(sides) == 0:
+            info.update(reason="nothing was left after removing debris")
+            return info, None
+
+        if do_project:
+            # The triangle path's projection with the tangential relax switched
+            # off: relaxing would slide vertices along the triangulation's
+            # diagonals and skew the quads. The displacement field alone pulls
+            # the result off the shell and onto the true surface.
+            report(0.90, "Projecting quads to surface")
+            Vq = project.project_to_surface(Vq, quadremesh.fan_triangles(sides, idx), original,
+                                            iters=cfg.project_iters,
+                                            relax_strength=0.0, device=cfg.device)
+        if cfg.watertight:
+            sides, idx = quadremesh.orient_outward(Vq, sides, idx)
+
+        report(0.95, "Comparing quads with triangles")
+        topo = quadremesh.topology(Vq, sides, idx)
+        Vt, Ft, n_pairs = quadremesh.triangulate(Vq, sides, idx)
+        quad_mesh = trimesh.Trimesh(Vt, Ft, process=False)
+        info["split_for_glb"] = int(topo["quads"] - n_pairs)   # quads fanned around a centre
+        info.update({k: topo[k] for k in ("polygons", "quads", "pct_quads", "irregular_vertex_pct",
+                                          "boundary_edges", "nonmanifold_edges", "components")})
+
+        tri_V, tri_F = np.asarray(tri_mesh.vertices), np.asarray(tri_mesh.faces)
+        tri_components = meshutil.num_components(tri_V, tri_F)
+        tri_boundary = int((np.unique(tri_mesh.edges_sorted, axis=0, return_counts=True)[1] == 1).sum())
+        tri_dist = _mean_distance(original, tri_mesh, cfg.seed)
+        quad_dist = _mean_distance(original, quad_mesh, cfg.seed)
+        cost = 100.0 * (quad_dist / max(tri_dist, 1e-12) - 1.0)
+        info.update(cost_pct=round(cost, 1), max_cost_pct=cfg.quad_max_cost)
+
+        problems = []
+        if topo["nonmanifold_edges"]:
+            problems.append(f"{topo['nonmanifold_edges']} non-manifold edges")
+        if topo["inconsistent_winding_edges"]:
+            problems.append(f"{topo['inconsistent_winding_edges']} edges with flipped neighbours")
+        if cfg.watertight and topo["boundary_edges"]:
+            problems.append(f"{topo['boundary_edges']} open edges it could not seal")
+        elif cfg.watertight and tri_mesh.is_watertight and not quad_mesh.is_watertight:
+            # closed as quads but not once split into triangles; triangulate()
+            # is built so this cannot happen - a safety net, not an expected path
+            problems.append("edges that are no longer manifold once split into triangles")
+        elif not cfg.watertight and topo["boundary_edges"] > 1.5 * tri_boundary + 16:
+            problems.append(f"{topo['boundary_edges']} open edges (triangles: {tri_boundary})")
+        if topo["components"] > tri_components:
+            problems.append(f"{topo['components']} pieces (triangles: {tri_components})")
+        if topo["pct_quads"] < 85.0:
+            problems.append(f"only {topo['pct_quads']:.0f}% quads")
+        if cost > cfg.quad_max_cost:
+            problems.append(f"{cost:.0f}% further from the original than the triangles "
+                            f"(limit {cfg.quad_max_cost:g}%)")
+        if problems:
+            # Say what the user can act on: on the shell, thin parts (walls,
+            # branches, leaves) are what tears a field-aligned quad mesh; on the
+            # raw surface it is the input itself (AI meshes are soups of pieces).
+            hint = (" Thin parts (walls, branches, leaves) are the usual cause." if cfg.watertight else
+                    " Without the watertight shell the remesher works on the raw pieces of the"
+                    " input; turn Watertight shell on.")
+            info["reason"] = "kept triangles - the quad mesh had " + ", ".join(problems) + "." + hint
+            self._log(f"[quad] rejected: {', '.join(problems)}")
+            return info, None
+
+        info["applied"] = True
+        # glTF has no quads. Recorded for quad-aware consumers: triangles 2k and
+        # 2k+1 of this mesh form quad k for k < quad_pairs (quadremesh.triangulate).
+        quad_mesh.metadata["quad_pairs"] = int(n_pairs)
+        self._log(f"[quad] kept: {topo['quads']} quads ({topo['pct_quads']}%), "
+                  f"irregular {topo['irregular_vertex_pct']}%, cost {cost:+.1f}%")
+        return info, (quad_mesh, (sides, idx))
+
+
+def _mean_distance(original, mesh, seed, n=30000):
+    """Two-way mean surface distance on a fixed sample, so the triangle and quad
+    candidates are compared on the same footing (geometric_fidelity draws fresh
+    random samples on every call, which is noise at the scale of the guard)."""
+    from scipy.spatial import cKDTree
+    a, _ = trimesh.sample.sample_surface(original, n, seed=seed)
+    b, _ = trimesh.sample.sample_surface(mesh, n, seed=seed + 1)
+    dab, _ = cKDTree(b).query(a)
+    dba, _ = cKDTree(a).query(b)
+    return 0.5 * float(dab.mean() + dba.mean())

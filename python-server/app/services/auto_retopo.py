@@ -35,6 +35,11 @@ def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=
         relax_strength=options.relax_strength,
         mirror=options.mirror,
         mirror_max_cost=options.mirror_max_cost,
+        quad_adaptivity=options.quad_adaptivity,
+        quad_anisotropy=options.quad_anisotropy,
+        quad_sharp_angle=options.quad_sharp_angle,
+        quad_calibrate_passes=options.quad_calibrate_passes,
+        quad_max_cost=options.quad_max_cost,
         device=options.device,
         seed=options.seed,
         verbose=False,
@@ -48,13 +53,18 @@ def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=
         # the error path (e.g. a shell-stage OOM) so a failed run cleans up too.
         gpu.free_gpu_memory()
 
+    quad = result.quad_info
     stats = {
         "metrics": result.metrics,
         "timings": result.timings,
-        "quad_face_count": (len(result.quad_faces) if result.quad_faces is not None else None),
+        # Quads in the result, or None when quads were off or the guard kept the
+        # triangles (the reason is in stats["quad"]).
+        "quad_face_count": (quad["quads"] if quad and quad.get("applied") else None),
+        "quad": quad,
         "mirror": result.mirror_info,
     }
-    # result.mesh is a triangle trimesh.Trimesh (GLB is triangles-only; the
-    # quad-dominant face list, when requested, is summarized in stats above).
+    # result.mesh is triangles either way: glTF has no quads. When the quads
+    # were kept, each quad is two adjacent triangles at the front of the face
+    # list and mesh.metadata["quad_pairs"] (glTF mesh extras) says how many.
     # No preview image for retopo (third tuple element kept for a uniform contract).
     return result.mesh, stats, None

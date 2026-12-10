@@ -46,6 +46,40 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Auto Retopo's quad remesher (python-server/native/autoremesher). It is a
+      # native executable, so it is built here, per platform, into
+      # python-server/bin/<platform>/ - which electron-builder packs with the
+      # rest of python-server/. Without it the app still works; Quad-dominant
+      # just keeps triangles and says why.
+      #
+      # Linux builds inside manylinux_2_28 so the binary needs only glibc 2.28
+      # (Debian 10+/Ubuntu 18.10+/RHEL 8+). Built on the runner itself it would
+      # need the runner's glibc (2.39 on ubuntu-24.04) and fail on 22.04 users.
+      - name: Build quad remesher (Linux, glibc 2.28)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e AR_BUILD_DIR=/tmp/arbuild quay.io/pypa/manylinux_2_28_x86_64 \
+            bash python-server/native/autoremesher/build.sh
+          echo "Highest glibc symbol needed:"
+          objdump -T python-server/bin/linux-x64/autoremesher_cli | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      - name: Build quad remesher (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash python-server/native/autoremesher/build.sh
+          file python-server/bin/mac-*/autoremesher_cli
+          codesign -dv python-server/bin/mac-*/autoremesher_cli 2>&1 | grep -E 'Signature|flags' || true
+
+      - name: Build quad remesher (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call python-server\native\autoremesher\build.bat
+
+      - name: Smoke-test quad remesher
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I python-server/native/autoremesher/smoke_test.py
+
       # electron-builder rebuilds native modules (sqlite3) for Electron's ABI.
       # The hosted runners already include the required build toolchains.
       #

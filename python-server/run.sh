@@ -57,4 +57,21 @@ else
   source .venv/bin/activate
 fi
 
+# --- Quad remesher (Auto Retopo's Quad-dominant option) ----------------------
+# A native binary built from native/autoremesher. Without it Quad-dominant falls
+# back to triangles and says so, so a failed build is not fatal; it is retried
+# on the next start until it succeeds.
+case "$(uname -s)" in Darwin) AR_OS=mac ;; *) AR_OS=linux ;; esac
+case "$(uname -m)" in arm64|aarch64) AR_ARCH=arm64 ;; *) AR_ARCH=x64 ;; esac
+if [ ! -x "bin/$AR_OS-$AR_ARCH/autoremesher_cli" ]; then
+  if command -v cmake >/dev/null 2>&1 && { command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1; }; then
+    echo "Building the quad remesher (one time, about a minute)..."
+    bash native/autoremesher/build.sh >native/autoremesher/build.log 2>&1 \
+      && echo "Quad remesher built." \
+      || echo "Quad remesher build failed (see native/autoremesher/build.log); Quad-dominant will keep triangles."
+  else
+    echo "Note: cmake and a C++ compiler are needed to build the quad remesher (Quad-dominant)."
+  fi
+fi
+
 python main.py

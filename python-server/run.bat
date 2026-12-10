@@ -19,6 +19,25 @@ if not exist ".venv\Scripts\python.exe" (
   call ".venv\Scripts\activate.bat"
 )
 
+:: Quad remesher (Auto Retopo's Quad-dominant option): a native binary built
+:: from native\autoremesher. Without it Quad-dominant falls back to triangles and
+:: says so, so a failed build is not fatal; it is retried on the next start.
+:: Needs CMake and Visual Studio 2019/2022 (or Build Tools) with C++.
+if not exist "bin\win-x64\autoremesher_cli.exe" (
+  where cmake >nul 2>nul
+  if !errorlevel! equ 0 (
+    echo Building the quad remesher ^(one time, about a minute^)...
+    call native\autoremesher\build.bat > native\autoremesher\build.log 2>&1
+    if exist "bin\win-x64\autoremesher_cli.exe" (
+      echo Quad remesher built.
+    ) else (
+      echo Quad remesher build failed ^(see native\autoremesher\build.log^); Quad-dominant will keep triangles.
+    )
+  ) else (
+    echo Note: CMake and Visual Studio C++ are needed to build the quad remesher ^(Quad-dominant^).
+  )
+)
+
 :: Override host/port via env if needed, e.g. set MESHTOOLS_PORT=8200
 python main.py
 goto :eof

@@ -7,7 +7,8 @@ from dataclasses import dataclass, asdict
 class RetopoConfig:
     # --- target ---
     target_faces: int = 6000          # approximate face budget of the output
-    quads: bool = False               # convert the final triangle mesh to quad-dominant
+    quads: bool = False               # quad-dominant output via AutoRemesher (see quad_* below);
+                                      # falls back to the triangle result when the guard rejects it
 
     # --- base generation ("the new watertight layer") ---
     watertight: bool = True           # True: build a unified SDF/voxel shell (robust to messy input)
@@ -59,6 +60,21 @@ class RetopoConfig:
                                       # (relative rise in mean distance, either direction). Measured
                                       # 2026-10-21 at 10k faces: head/leopard <=1.5%, warrior ~10%,
                                       # an asymmetric anime figure +82% - which is what this catches
+
+    # --- quad remeshing (AutoRemesher; only when quads=True) ---
+    # The triangle result is always built too; the quad result replaces it only
+    # when it passes quadremesh's guard (closed, manifold, one piece no more than
+    # the triangles, >= 85% quads, and within quad_max_cost of their detail).
+    quad_adaptivity: float = 1.0      # 0 = uniform quad size, 1 = smaller quads where it bends
+    quad_anisotropy: float = 1.0      # 0 = square quads, 1 = stretched along the flatter direction
+    quad_sharp_angle: float = 90.0    # dihedral angle (deg) the quad edges are aligned to as a crease
+    quad_calibrate_passes: int = 2    # re-runs allowed to hit the face budget; AutoRemesher lands
+                                      # 25-57% under its target, and one corrected re-run landed
+                                      # within -1..+25% on 8 meshes (2026-12-10)
+    quad_max_cost: float = 25.0       # keep the triangles when the quads raise the mean distance to
+                                      # the original by more than this %. Organic models measured
+                                      # -10..+0% at 5k quads; the failures (house, tree) were
+                                      # structurally broken first and far worse besides
 
     # --- compute backend (shell stage only) ---
     device: str = "auto"              # "auto": GPU if an NVIDIA CUDA device + CuPy are

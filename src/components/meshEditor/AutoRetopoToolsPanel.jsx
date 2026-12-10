@@ -188,7 +188,31 @@ export default function AutoRetopoToolsPanel({
           hint="Approximate face budget of the output" />
         <ToggleField label="Quad-dominant" value={o.quads}
           onChange={v => setOption('quads', v)} disabled={fieldsDisabled}
-          hint="Convert to quad-dominant (reported in metrics; GLB stays triangulated)" />
+          hint="Rebuild as quads whose edge loops follow the shape (AutoRemesher), for sculpting, subdivision and animation. The triangle result is built as well and kept instead when the quads come out broken or lose too much detail; the result panel says which and why. The GLB stores each quad as two triangles." />
+        {o.quads && (
+          <>
+            <span className="mesh-editor-panel__hint">
+              Works best on characters, creatures and props. Thin parts — walls, branches, leaves —
+              tear the quad mesh, and those models fall back to triangles. Expect 2–4× the run time:
+              the quads take up to three remesh passes to land on the face budget.
+            </span>
+            <RangeField label="Quad adaptivity" min={0} max={1} step={0.05} decimals={2}
+              value={o.quad_adaptivity} onChange={v => setOption('quad_adaptivity', v)} disabled={fieldsDisabled}
+              hint="0 keeps every quad the same size; 1 uses smaller quads where the surface bends" />
+            <RangeField label="Quad anisotropy" min={0} max={1} step={0.05} decimals={2}
+              value={o.quad_anisotropy} onChange={v => setOption('quad_anisotropy', v)} disabled={fieldsDisabled}
+              hint="0 keeps quads square; 1 stretches them along the flatter direction (long on tubes and ridges, square on spheres)" />
+            <RangeField label="Quad crease angle" suffix="°" min={30} max={180} step={1}
+              value={o.quad_sharp_angle} onChange={v => setOption('quad_sharp_angle', v)} disabled={fieldsDisabled}
+              hint="Edges folded sharper than this become creases the quad edges line up with" />
+            <RangeField label="Max detail cost" suffix="%" min={0} max={100} step={1}
+              value={o.quad_max_cost} onChange={v => setOption('quad_max_cost', v)} disabled={fieldsDisabled}
+              hint="Keep the triangles when the quads end up further from the original than them by more than this. Raise it to accept looser quads." />
+            <RangeField label="Budget passes" min={0} max={5} step={1}
+              value={o.quad_calibrate_passes} onChange={v => setOption('quad_calibrate_passes', v)} disabled={fieldsDisabled}
+              hint="Extra quad runs allowed to land near the face budget — the remesher comes out 25–55% short on the first try. 0 is fastest and lightest." />
+          </>
+        )}
       </div>
 
       <div className="mesh-editor-panel__section">
@@ -273,8 +297,11 @@ export default function AutoRetopoToolsPanel({
 
       <div className="mesh-editor-panel__section">
         <span className="mesh-editor-panel__section-title">Symmetry</span>
+        {o.quads && (
+          <span className="mesh-editor-panel__hint">Mirror is not available with Quad-dominant: the quad remesher has no symmetry option, and folding the result across a plane would cut its quads.</span>
+        )}
         <SelectField label="Mirror" value={o.mirror}
-          onChange={v => setOption('mirror', v)} disabled={fieldsDisabled}
+          onChange={v => setOption('mirror', v)} disabled={fieldsDisabled || o.quads}
           options={[
             { value: 'off', label: 'Off' },
             { value: 'auto', label: 'Auto (most symmetric axis)' },
@@ -285,7 +312,7 @@ export default function AutoRetopoToolsPanel({
           hint="Keep one half of the result and reflect it onto the other, so both sides share the same edge flow — useful for rigging (mirrored weight painting) and for Auto UV's symmetry seam. The plane is found on the original mesh." />
         <RangeField label="Max detail cost" suffix="%" min={0} max={100} step={1}
           value={o.mirror_max_cost} onChange={v => setOption('mirror_max_cost', v)}
-          disabled={fieldsDisabled || o.mirror === 'off'}
+          disabled={fieldsDisabled || o.mirror === 'off' || o.quads}
           hint="A model that only looks symmetric (a turned head, a sword in one hand) loses real geometry to the mirror. If mirroring raises the distance to the original by more than this, the unmirrored result is kept. Raise it to force the mirror." />
       </div>
 

@@ -131,7 +131,11 @@ class AutoRetopoOptions(BaseModel):
     # --- target ---
     target_faces: int = Field(default=6000, ge=50, le=5_000_000,
                               description="Approximate face budget of the output (never above it; may land up to ~10% under).")
-    quads: bool = Field(default=False, description="Convert the final mesh to quad-dominant (reported in metrics).")
+    quads: bool = Field(default=False,
+                        description="Quad-dominant output via AutoRemesher. The triangle result is built too and is "
+                                    "kept instead when the quads fail the guard (open/non-manifold edges, extra pieces, "
+                                    "under 85% quads, or more than quad_max_cost % detail lost); stats.quad says which "
+                                    "and why. The GLB stores each quad as two adjacent triangles.")
 
     # --- base generation (watertight shell) ---
     watertight: bool = Field(default=True,
@@ -178,6 +182,21 @@ class AutoRetopoOptions(BaseModel):
     mirror_max_cost: float = Field(default=10.0, ge=0.0, le=1000.0,
                                    description="Revert the mirror when it costs more than this % of detail "
                                                "(the model is not symmetric enough). Raise to force it.")
+
+    # --- quad remeshing (AutoRemesher; only when quads is on) ---
+    quad_adaptivity: float = Field(default=1.0, ge=0.0, le=1.0,
+                                   description="Quad size follows curvature: 0 = uniform, 1 = smaller quads where it bends.")
+    quad_anisotropy: float = Field(default=1.0, ge=0.0, le=1.0,
+                                   description="Quad elongation: 0 = square quads, 1 = stretched along the flatter direction "
+                                               "(long on tubes and ridges, square on spheres).")
+    quad_sharp_angle: float = Field(default=90.0, ge=30.0, le=180.0,
+                                    description="Dihedral angle (deg) treated as a crease the quad edges follow.")
+    quad_calibrate_passes: int = Field(default=2, ge=0, le=5,
+                                       description="Re-runs allowed to land the quad count near target_faces / 2 "
+                                                   "(the remesher undershoots by 25-57%).")
+    quad_max_cost: float = Field(default=25.0, ge=0.0, le=1000.0,
+                                 description="Keep the triangles when the quads raise the mean distance to the original "
+                                             "by more than this percent.")
 
     # --- compute backend (shell stage only) ---
     device: Literal["auto", "cpu", "cuda"] = Field(

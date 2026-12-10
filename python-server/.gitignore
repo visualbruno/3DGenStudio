@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+
+# autoremesher_cli, built from native/autoremesher (build.bat / build.sh, and
+# the desktop CI before packaging). Per-platform binaries are not committed.
+bin/
+native/autoremesher/build/
+native/autoremesher/build.log

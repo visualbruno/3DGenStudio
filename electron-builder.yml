@@ -172,6 +172,10 @@ files:
   - "!python-server/.venv/**"
   - "!python-server/**/__pycache__/**"
   - "!python-server/*.log"
+  # The quad remesher's SOURCE and local build tree (fetched upstream sources +
+  # object files). CI builds it into python-server/bin/<platform>/ before
+  # packaging (desktop-build-platform.yml), and bin/ is what ships.
+  - "!python-server/native/**"
   # Rigging service (opt-in). Ship the source; the venv + multi-GB model
   # checkpoints are provisioned into the per-user data dir on opt-in, never shipped.
   - thirdparty/skintokens/**/*

@@ -259,6 +259,11 @@ async function runAutoRetopo(api, { projectId, inputs, onProgress }) {
   if (Number(topology.components) > 1) {
     warnings.push(`The result is in ${topology.components} pieces rather than one`);
   }
+  // Quads were asked for but the triangle result was kept: the reason (open
+  // edges, pieces, detail cost - or no AutoRemesher binary) is the whole story.
+  if (tool.quad && !tool.quad.applied) {
+    warnings.push(`Quad-dominant: ${String(tool.quad.reason || 'kept triangles').replace(/^kept triangles - /, 'kept triangles — ')}`);
+  }
   warnings.push('Retopo returns geometry only: the UVs, the texture and any rig are gone — follow this stage with Auto UV, then Bake, then a rig');
 
   return {

@@ -5206,7 +5206,16 @@ export default function MeshEditorPage() {
         if (wellShaped != null) rows.push({ label: 'Well-shaped tris', value: `${wellShaped.toFixed(0)}%` })
         const wt = m?.topology?.watertight
         if (wt != null) rows.push({ label: 'Watertight', value: wt ? 'Yes' : 'No — has holes' })
-        if (stats?.tool?.quad_face_count != null) rows.push({ label: 'Quad faces', value: stats.tool.quad_face_count })
+        const quad = stats?.tool?.quad
+        if (quad?.applied) {
+          rows.push({
+            label: 'Quads',
+            value: `${quad.quads.toLocaleString()} (${quad.pct_quads.toFixed(0)}% of faces, ${quad.irregular_vertex_pct.toFixed(1)}% irregular vertices)`,
+          })
+        } else if (quad) {
+          // The triangle result was kept: say why, it decides what to try next.
+          rows.push({ label: 'Quads', value: quad.reason ? quad.reason.replace(/^kept triangles - /, 'Kept triangles — ') : 'Kept triangles' })
+        }
         const mirror = stats?.tool?.mirror
         if (mirror) {
           rows.push({

@@ -69,7 +69,7 @@ const AUTO_UV_OPTIONS = {
 const AUTO_RETOPO_OPTIONS = {
   // target
   target_faces: z.number().int().min(50).max(5_000_000).default(6000).describe('Approximate face budget of the output (never above it; may land up to ~10% under).'),
-  quads: z.boolean().default(false).describe('Convert the final mesh to quad-dominant (reported in metrics; GLB stays triangulated).'),
+  quads: z.boolean().default(false).describe('Quad-dominant output (AutoRemesher): edge loops that follow the shape. The triangle result is built too and kept instead when the quads fail the guard (open/non-manifold edges, extra pieces, under 85% quads, or more than quad_max_cost % detail lost) - thin parts such as walls, branches and leaves usually do. stats.tool.quad reports applied/reason, quad count and irregular-vertex %. Mirror is skipped. The GLB stores each quad as two adjacent triangles.'),
   // base generation (watertight shell)
   watertight: z.boolean().default(true).describe('Build a unified voxel shell (robust to messy input) vs. remesh the surface directly (keeps open boundaries).'),
   shell_resolution: z.number().int().min(16).max(1024).default(256).describe('Voxel grid cells along the longest bbox axis (watertight only).'),
@@ -93,6 +93,12 @@ const AUTO_RETOPO_OPTIONS = {
   // mirror-symmetric output
   mirror: z.enum(['off', 'auto', 'x', 'y', 'z']).default('off').describe("Keep one half of the result and reflect it onto the other so both sides share the same edge flow (mirrored weight painting, Auto UV's symmetry seam). 'auto' picks the most symmetric axis. The outcome (applied or skipped, axis, detail cost) is reported in the stats under tool.mirror."),
   mirror_max_cost: z.number().min(0).max(1000).default(10).describe('Keep the unmirrored result when mirroring raises the distance to the original by more than this percent (the model is not symmetric enough). Raise to force the mirror.'),
+  // quad remeshing (only when quads is true)
+  quad_adaptivity: z.number().min(0).max(1).default(1).describe('Quad size follows curvature: 0 = uniform, 1 = smaller quads where it bends.'),
+  quad_anisotropy: z.number().min(0).max(1).default(1).describe('Quad elongation: 0 = square, 1 = stretched along the flatter direction (long on tubes and ridges).'),
+  quad_sharp_angle: z.number().min(30).max(180).default(90).describe('Dihedral angle (deg) treated as a crease the quad edges follow.'),
+  quad_calibrate_passes: z.number().int().min(0).max(5).default(2).describe('Re-runs allowed to land the quad count near target_faces / 2 (the remesher undershoots by 25-57% on the first run).'),
+  quad_max_cost: z.number().min(0).max(1000).default(25).describe('Keep the triangles when the quads raise the mean distance to the original by more than this percent.'),
   // compute backend (shell stage only)
   device: z.enum(['auto', 'cpu', 'cuda']).default('auto').describe("Shell-stage compute backend: 'auto' uses an NVIDIA GPU (CuPy) when available and falls back to CPU; 'cpu' forces CPU; 'cuda' forces GPU (errors if unavailable). Other stages always run on CPU."),
   // misc

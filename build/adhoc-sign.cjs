@@ -36,6 +36,14 @@ const path = require('path');
 
 /** Mach-O files codesign's --deep pass does not cover on its own. */
 const NESTED_BINARY_EXT = new Set(['.node', '.dylib', '.so']);
+/**
+ * Extension-less command-line tools shipped inside the bundle, spawned as
+ * child processes. autoremesher_cli is Auto Retopo's quad remesher
+ * (python-server/bin/mac-arm64/, built by CI before packaging). The arm64
+ * linker already gives it an ad-hoc "linker-signed" signature; signing it here
+ * as well keeps it in step with everything else in the bundle.
+ */
+const NESTED_EXECUTABLE_NAMES = new Set(['autoremesher_cli']);
 
 function hasRealIdentity() {
   if (process.env.CSC_LINK || process.env.CSC_NAME || process.env.CSC_KEY_PASSWORD) return true;
@@ -62,7 +70,7 @@ function collectNestedBinaries(dir, found = []) {
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
       collectNestedBinaries(full, found);
-    } else if (NESTED_BINARY_EXT.has(path.extname(entry.name))) {
+    } else if (NESTED_BINARY_EXT.has(path.extname(entry.name)) || NESTED_EXECUTABLE_NAMES.has(entry.name)) {
       found.push(full);
     }
   }

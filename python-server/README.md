@@ -57,6 +57,33 @@ To add GPU support to an existing `.venv`, activate it and run
 `pip install -r requirements-nvidia.txt` then `pip install cupy-cuda13x` (match
 your CUDA major).
 
+### Quad remesher (Auto Retopo → Quad-dominant)
+
+Quad-dominant output comes from [AutoRemesher](https://github.com/huxingyi/autoremesher)
+(MIT), run as a native executable, `bin/<platform>/autoremesher_cli` (`win-x64`,
+`linux-x64`, `linux-arm64`, `mac-arm64`, `mac-x64`). The desktop installers
+ship it; CI builds it per platform before packaging. From source, `run.bat` /
+`run.sh` build it on start when it is missing and CMake plus a C++17 compiler
+are on the machine:
+
+| Platform | Needs | Build by hand |
+| --- | --- | --- |
+| Windows | CMake + Visual Studio 2019/2022 (or Build Tools) with C++ | `native\autoremesher\build.bat` |
+| Linux | `cmake g++` (apt) / `cmake gcc-c++` (dnf) | `native/autoremesher/build.sh` |
+| macOS | Xcode Command Line Tools + `brew install cmake` | `native/autoremesher/build.sh` |
+
+The build downloads the pinned upstream source (hash-checked; pass
+`-DAUTOREMESHER_SOURCE_DIR=<checkout>` to build offline) and needs no TBB or Qt:
+`native/autoremesher/tbb_shim/` stands in for the two TBB calls the core makes.
+`python -I native/autoremesher/smoke_test.py` checks a build. Without the
+binary, Quad-dominant keeps the triangle result and the stats say why.
+`AUTOREMESHER_BIN` points the service at a binary elsewhere; `AR_THREADS` caps
+its worker threads.
+
+On a bare Linux install, pymeshlab (the triangle remesher) also needs
+`libopengl0` (`sudo apt install libopengl0`); without it Auto Retopo fails with
+`'MeshSet' object has no attribute 'meshing_isotropic_explicit_remeshing'`.
+
 Override host/port etc. with env vars:
 
 | Variable                   | Default                  |

@@ -412,6 +412,12 @@ export const DEFAULT_AUTO_RETOPO_OPTIONS = {
   relax_strength: 0.4,
   mirror: 'off',
   mirror_max_cost: 10,
+  // Quad remeshing (AutoRemesher), used only when quads is on.
+  quad_adaptivity: 1,
+  quad_anisotropy: 1,
+  quad_sharp_angle: 90,
+  quad_calibrate_passes: 2,
+  quad_max_cost: 25,
   device: 'auto',
   seed: 0,
 }
