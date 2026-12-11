@@ -1766,6 +1766,18 @@
 			"Outputs": [
 				{ "Node": "6", "Name": "Save Image", "Type": "Image" }
 			]
-		}
+		},
+		{
+			"Name": "Gen Colored Hair Mesh from Image",
+			"File": "setup/Gen Colored Hair Mesh from Image.json",
+			"Inputs": [
+				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "3",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "3",  "Input": "steps",  "Name": "Steps",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "5", "Name": "Save Mesh", "Type": "Mesh" }
+			]
+		}		
 	]
 }

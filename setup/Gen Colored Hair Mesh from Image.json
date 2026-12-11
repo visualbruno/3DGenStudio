@@ -1,0 +1,78 @@
+{
+  "1": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.43.0"
+    }
+  },
+  "2": {
+    "inputs": {
+      "offload": "on",
+      "load_chains": true,
+      "auto_download": true,
+      "copy_from_workspace": "",
+      "gated_source": "huggingface",
+      "load_colors": "huggingface"
+    },
+    "class_type": "HairDeckModelLoader",
+    "_meta": {
+      "title": "HairDeck Model Loader",
+      "cnr_id": "comfyui-hairdeck",
+      "aux_id": "visualbruno/ComfyUI-HairDeck",
+      "ver": "unknown"
+    }
+  },
+  "3": {
+    "inputs": {
+      "seed": 12345,
+      "steps": 50,
+      "cfg": 2,
+      "generate_chains": true,
+      "filename_prefix": "HairDeck/hair",
+      "invert_mask": true,
+      "colors": true,
+      "model": [
+        "2",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ],
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "class_type": "HairDeckGenerate",
+    "_meta": {
+      "title": "HairDeck Generate Hair",
+      "cnr_id": "comfyui-hairdeck",
+      "aux_id": "visualbruno/ComfyUI-HairDeck",
+      "ver": "unknown"
+    }
+  },
+  "5": {
+    "inputs": {
+      "filename_prefix": "3D/HairDeck_rigged",
+      "blender": "bpy",
+      "blender_path": "",
+      "hair": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "HairDeckRiggedGLB",
+    "_meta": {
+      "title": "HairDeck Rigged GLB",
+      "cnr_id": "comfyui-hairdeck",
+      "aux_id": "visualbruno/ComfyUI-HairDeck",
+      "ver": "unknown"
+    }
+  }
+}
