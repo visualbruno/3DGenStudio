@@ -9340,6 +9340,17 @@ app.post('/api/meshes/auto-uv', meshToolsUpload.fields([{ name: 'meshFile', maxC
   }
 });
 
+// The mesh's CURRENT UV atlas, drawn and measured like an Auto UV result
+// (read-only). JSON, not SSE: a second or two.
+app.post('/api/meshes/uv-report', meshToolsUpload.single('meshFile'), async (req, res) => {
+  try {
+    await proxyMeshToolJson('/meshes/uv-report', req, res, { failureLabel: 'UV report' });
+  } catch (err) {
+    console.error('UV report proxy failed:', err);
+    if (!res.headersSent) res.status(500).json({ error: err.message || 'UV report failed' });
+  }
+});
+
 // Impostor bake — a hemi-octahedral atlas for a distant LOD. SSE like the other
 // bakes: sixty-four views of a real building is tens of seconds, and a single
 // event at the start leaves the dialog looking hung for all of it.

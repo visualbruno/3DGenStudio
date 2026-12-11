@@ -182,6 +182,35 @@ export function describeUvPacking(stats) {
     : `By shape, ${pct(lo)} detail`
 }
 
+// Result rows for an Auto UV run AND for the current-atlas report (uvReport):
+// both hand back the same stats keys, so the two read the same.
+export function autoUvStatRows(t = {}) {
+  const rows = []
+  if (t.n_charts != null) rows.push({ label: 'UV islands', value: t.n_charts })
+  if (t.fill_ratio != null && t.uv_coverage == null) rows.push({ label: 'Atlas fill', value: `${(t.fill_ratio * 100).toFixed(0)}%` })
+  const packing = describeUvPacking(t)
+  if (packing) rows.push({ label: 'Packing', value: packing })
+  if (t.flipped_triangles != null) rows.push({ label: 'Flipped tris', value: t.flipped_triangles })
+  // Share of the used texture area painted by two triangles: folds and
+  // islands crossing themselves, which a flip count cannot see.
+  if (t.overlap_share != null) rows.push({ label: 'Overlap', value: `${(t.overlap_share * 100).toFixed(1)}%` })
+  // 1.00 = isometric; 95th percentile so a few slivers don't dominate.
+  if (t.stretch_energy_p95 != null) rows.push({ label: 'Stretch (p95)', value: t.stretch_energy_p95.toFixed(2) })
+  if (t.density_off_share != null) rows.push({ label: 'Texel density off >25%', value: `${(t.density_off_share * 100).toFixed(1)}%` })
+  if (t.shear_share != null) rows.push({ label: 'Sheared >1.5x', value: `${(t.shear_share * 100).toFixed(1)}%` })
+  if (t.uv_coverage != null) rows.push({ label: 'UV coverage', value: `${(t.uv_coverage * 100).toFixed(0)}%` })
+  if (t.character_rescue === 'kept') rows.push({ label: 'Layout', value: 'Character (limbs / joints)' })
+  if (t.parts > 0) rows.push({ label: 'Follows saved parts', value: t.part_islands ? `${t.parts} (one island each)` : t.parts })
+  if (t.pelt_cuts > 0) rows.push({ label: 'Seams cut inside parts', value: t.pelt_cuts })
+  if (t.repeat_faces_stacked > 0) rows.push({ label: 'Stacked repeats', value: `${t.repeat_faces_stacked} faces` })
+  if (t.seam_visible_share != null) rows.push({ label: 'Seams on open surface', value: `${(t.seam_visible_share * 100).toFixed(0)}%` })
+  if (t.mean_angle_distortion != null) rows.push({ label: 'Angle distortion', value: t.mean_angle_distortion.toFixed(3) })
+  // Current-atlas report only: UVs past the [0,1] square (tiling, UDIM)
+  if (t.faces_outside_unit > 0) rows.push({ label: 'Faces outside 0-1', value: t.faces_outside_unit })
+  if (t.tiled) rows.push({ label: 'Layout', value: 'Tiling UVs (coverage and overlap not measured)' })
+  return rows
+}
+
 export function autoUv(meshBlob, opts = {}) {
   return callMeshTool('/meshes/auto-uv', meshBlob, opts)
 }
@@ -346,6 +375,32 @@ export async function inspectMesh(meshBlob, { options = {}, fileName = 'mesh.glb
     throw new Error(message)
   }
   return await response.json()
+}
+
+// The mesh's CURRENT UV atlas, drawn and measured like an Auto UV result
+// (read-only). Resolves to { stats, previewUrl }; stats.has_uv is false for a
+// mesh without UVs. `stats` has the shape of Auto UV's stats.tool, so the same
+// row builder describes both.
+export async function uvReport(meshBlob, { fileName = 'mesh.glb' } = {}) {
+  const form = new FormData()
+  form.append('meshFile', meshBlob, fileName)
+
+  const response = await fetch(`${API_BASE}/meshes/uv-report`, { method: 'POST', body: form })
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`
+    try {
+      const payload = await response.json()
+      message = payload.detail ? `${payload.error}: ${JSON.stringify(payload.detail)}` : (payload.error || message)
+    } catch {
+      // non-JSON error body — keep the status message
+    }
+    throw new Error(message)
+  }
+  const payload = await response.json()
+  return {
+    stats: payload.stats || {},
+    previewUrl: payload.preview_b64 ? `data:image/png;base64,${payload.preview_b64}` : null,
+  }
 }
 
 // Budgets the Game-Ready check grades against (see InspectOptions). These are

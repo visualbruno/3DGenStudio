@@ -26,7 +26,9 @@ def _hsv(h, s, v):
     return colorsys.hsv_to_rgb(h, s, v)
 
 
-def render_uv(result, path, size=860, show_stats=True):
+def render_uv(result, path, size=860, show_stats=True, fit=False):
+    """`fit` widens the view past [0,1] when UVs leave it (an existing, tiled
+    atlas); Auto UV output always sits inside, so it keeps the fixed frame."""
     uv = result.uv
     faces = result.faces
     fc = result.face_chart
@@ -35,8 +37,15 @@ def render_uv(result, path, size=860, show_stats=True):
 
     fig = plt.figure(figsize=(size / 100, size / 100), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(-0.02, 1.02)
-    ax.set_ylim(-0.02, 1.02)
+    lo, hi = np.zeros(2), np.ones(2)
+    if fit and len(uv):
+        lo = np.minimum(lo, uv.min(axis=0))
+        hi = np.maximum(hi, uv.max(axis=0))
+    span = float((hi - lo).max())
+    pad = 0.02 * span
+    mid = 0.5 * (lo + hi)
+    ax.set_xlim(mid[0] - 0.5 * span - pad, mid[0] + 0.5 * span + pad)
+    ax.set_ylim(mid[1] - 0.5 * span - pad, mid[1] + 0.5 * span + pad)
     ax.set_aspect("equal")
     ax.axis("off")
     ax.set_facecolor("#3b3b3b")
@@ -60,15 +69,22 @@ def render_uv(result, path, size=860, show_stats=True):
 
     if show_stats:
         s = result.stats
+        # coverage = texture the triangles really cover; fill_ratio counts
+        # island bounding boxes and reads far higher. A tiling atlas (UV
+        # report on an existing mesh) has neither coverage nor overlap.
+        tiled = s.get("tiled", False)
+        cov = "tiles" if tiled else f"{s.get('uv_coverage', s.get('fill_ratio', 0.0)):.1%}"
+        ovl = "n/a" if tiled else f"{s.get('overlap_share', 0.0):.1%}"
         txt = (f"charts: {s['n_charts']}   faces: {s['n_faces']}\n"
-               # coverage = texture the triangles really cover; fill_ratio
-               # counts island bounding boxes and reads far higher
-               f"coverage: {s.get('uv_coverage', s['fill_ratio']):.1%}   "
+               f"coverage: {cov}   "
                f"flips: {s['flipped_triangles']}   "
-               f"overlap: {s.get('overlap_share', 0.0):.1%}\n"
+               f"overlap: {ovl}\n"
                f"angle dist: {s['mean_angle_distortion']:.3f}   "
                f"area dist: {s['mean_area_distortion']:.3f}")
-        ax.text(0.015, 0.985, txt, va="top", ha="left", fontsize=9,
+        # data coords keep Auto UV's frame pixel-identical; a widened view pins
+        # the box to the same corner of the axes instead
+        at = dict(x=0.034, y=0.966, transform=ax.transAxes) if fit else dict(x=0.015, y=0.985)
+        ax.text(s=txt, **at, va="top", ha="left", fontsize=9,
                 family="monospace", color="#f0f0f0",
                 bbox=dict(boxstyle="round,pad=0.4", fc="#000000aa", ec="none"))
 

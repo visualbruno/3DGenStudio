@@ -203,7 +203,7 @@ import {
 } from '../utils/pbrMaterial'
 import { createZip } from '../utils/zipArchive'
 import { setGltfNormalMap } from '../utils/normalMapConvention'
-import { autoUv as runAutoUvService, autoRetopo as runAutoRetopoService, optimizeMesh as runOptimizeService, repairMesh as runRepairService, autoRig as runAutoRigService, inspectMesh as runInspectService, segmentMesh as runSegmentService, generateLods, defaultLodRatios, bakeMaps, ensureDesktopService, DEFAULT_AUTO_RIG_OPTIONS, DEFAULT_INSPECT_OPTIONS, DEFAULT_BAKE_OPTIONS, DEFAULT_AUTO_UV_OPTIONS, DEFAULT_SEGMENT_OPTIONS, DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_REPAIR_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS, describeUvPacking } from '../utils/meshTools'
+import { autoUv as runAutoUvService, autoRetopo as runAutoRetopoService, optimizeMesh as runOptimizeService, repairMesh as runRepairService, autoRig as runAutoRigService, inspectMesh as runInspectService, segmentMesh as runSegmentService, generateLods, defaultLodRatios, bakeMaps, ensureDesktopService, DEFAULT_AUTO_RIG_OPTIONS, DEFAULT_INSPECT_OPTIONS, DEFAULT_BAKE_OPTIONS, DEFAULT_AUTO_UV_OPTIONS, DEFAULT_SEGMENT_OPTIONS, DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_REPAIR_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS, autoUvStatRows, uvReport as runUvReportService } from '../utils/meshTools'
 import {
   addSegmentMerge,
   applyBrushFaces,
@@ -542,6 +542,11 @@ export default function MeshEditorPage() {
   const [autoUvFollowParts, setAutoUvFollowParts] = useState(true)
   const [autoRetopoRunning, setAutoRetopoRunning] = useState(false)
   const [autoUvResult, setAutoUvResult] = useState(null)
+  // "Show current UV atlas": the mesh's existing UVs drawn and measured like an
+  // Auto UV result. Tied to the geometry it was made from, so it disappears by
+  // itself once the mesh changes (an edit, a Keep/Revert, another tool).
+  const [uvAtlasReport, setUvAtlasReport] = useState(null)
+  const [uvAtlasLoading, setUvAtlasLoading] = useState(false)
   const [autoRetopoResult, setAutoRetopoResult] = useState(null)
   const [autoUvProgress, setAutoUvProgress] = useState(null)
   const [autoRetopoProgress, setAutoRetopoProgress] = useState(null)
@@ -5160,32 +5165,32 @@ export default function MeshEditorPage() {
           return null
         }
       },
-      buildRows: stats => {
-        const t = stats?.tool || {}
-        const rows = []
-        if (t.n_charts != null) rows.push({ label: 'UV islands', value: t.n_charts })
-        if (t.fill_ratio != null && t.uv_coverage == null) rows.push({ label: 'Atlas fill', value: `${(t.fill_ratio * 100).toFixed(0)}%` })
-        const packing = describeUvPacking(t)
-        if (packing) rows.push({ label: 'Packing', value: packing })
-        if (t.flipped_triangles != null) rows.push({ label: 'Flipped tris', value: t.flipped_triangles })
-        // Share of the used texture area painted by two triangles: folds and
-        // islands crossing themselves, which a flip count cannot see.
-        if (t.overlap_share != null) rows.push({ label: 'Overlap', value: `${(t.overlap_share * 100).toFixed(1)}%` })
-        // 1.00 = isometric; 95th percentile so a few slivers don't dominate.
-        if (t.stretch_energy_p95 != null) rows.push({ label: 'Stretch (p95)', value: t.stretch_energy_p95.toFixed(2) })
-        if (t.density_off_share != null) rows.push({ label: 'Texel density off >25%', value: `${(t.density_off_share * 100).toFixed(1)}%` })
-        if (t.shear_share != null) rows.push({ label: 'Sheared >1.5x', value: `${(t.shear_share * 100).toFixed(1)}%` })
-        if (t.uv_coverage != null) rows.push({ label: 'UV coverage', value: `${(t.uv_coverage * 100).toFixed(0)}%` })
-        if (t.character_rescue === 'kept') rows.push({ label: 'Layout', value: 'Character (limbs / joints)' })
-        if (t.parts > 0) rows.push({ label: 'Follows saved parts', value: t.part_islands ? `${t.parts} (one island each)` : t.parts })
-        if (t.pelt_cuts > 0) rows.push({ label: 'Seams cut inside parts', value: t.pelt_cuts })
-        if (t.repeat_faces_stacked > 0) rows.push({ label: 'Stacked repeats', value: `${t.repeat_faces_stacked} faces` })
-        if (t.seam_visible_share != null) rows.push({ label: 'Seams on open surface', value: `${(t.seam_visible_share * 100).toFixed(0)}%` })
-        if (t.mean_angle_distortion != null) rows.push({ label: 'Angle distortion', value: t.mean_angle_distortion.toFixed(3) })
-        return rows
-      },
+      buildRows: stats => autoUvStatRows(stats?.tool || {}),
     })
   }, [runMeshTool, autoUvOptions, autoUvFollowParts, numericAssetId, geometry])
+
+  const handleShowUvAtlas = useCallback(async () => {
+    if (!geometry?.attributes?.uv || uvAtlasLoading) return
+    const source = geometry
+    setUvAtlasLoading(true)
+    setError('')
+    try {
+      await ensureDesktopService('meshtools')
+      const glbBuffer = await exportGeometryToGlb(source)
+      const { stats, previewUrl } = await runUvReportService(new Blob([glbBuffer], { type: 'model/gltf-binary' }))
+      if (!stats.has_uv) {
+        setUvAtlasReport(null)
+        setFeedback('This mesh has no UVs.')
+        return
+      }
+      setUvAtlasReport({ geometry: source, previewUrl, rows: autoUvStatRows(stats) })
+    } catch (err) {
+      console.error('UV atlas report failed:', err)
+      setError(`Could not show the UV atlas: ${err.message || err}`)
+    } finally {
+      setUvAtlasLoading(false)
+    }
+  }, [geometry, uvAtlasLoading])
 
   const handleRunAutoRetopo = useCallback(() => {
     runMeshTool(runAutoRetopoService, autoRetopoOptions, {
@@ -12110,6 +12115,11 @@ export default function MeshEditorPage() {
                         : null,
                       onKeepResult: () => setAutoUvResult(null),
                       onRevertResult: () => handleRevertMeshTool(setAutoUvResult),
+                      hasUv: Boolean(geometry?.attributes?.uv),
+                      atlasReport: uvAtlasReport?.geometry === geometry ? uvAtlasReport : null,
+                      atlasLoading: uvAtlasLoading,
+                      onShowAtlas: handleShowUvAtlas,
+                      onCloseAtlas: () => setUvAtlasReport(null),
                       disabled: !geometry
                     }} />
                   ) : activeMenu === 'autoretopo' ? (

@@ -1,5 +1,6 @@
 // Auto UV mode left panel. Exposes every autouv.unwrap() parameter, runs the
 // unwrap via the Python mesh-tools service, and offers Keep/Revert on the result.
+// "Show current UV atlas" draws the UVs the mesh already has, read-only.
 // Presentational: option state + handlers come from MeshEditorPage.
 import { RangeField, NumberField, ToggleField, SelectField } from './MeshToolField'
 import MeshToolResult from './MeshToolResult'
@@ -17,6 +18,11 @@ export default function AutoUvToolsPanel({
   savedParts,
   onKeepResult,
   onRevertResult,
+  hasUv,
+  atlasReport,
+  atlasLoading,
+  onShowAtlas,
+  onCloseAtlas,
   disabled,
 }) {
   const o = options
@@ -47,6 +53,31 @@ export default function AutoUvToolsPanel({
             previewAlt="UV layout"
             onKeep={onKeepResult}
             onRevert={onRevertResult}
+            disabled={running}
+          />
+        )}
+
+        <button
+          type="button"
+          className="mesh-editor-btn mesh-editor-btn--ghost"
+          onClick={onShowAtlas}
+          disabled={disabled || running || atlasLoading || !hasUv}
+          title={hasUv
+            ? 'Draw and measure the UVs this mesh has now, the same way an Auto UV result is shown. Changes nothing'
+            : 'This mesh has no UVs yet'}
+        >
+          <span className="material-symbols-outlined">{atlasLoading ? 'progress_activity' : 'grid_view'}</span>
+          <span>{atlasLoading ? 'Reading UVs…' : 'Show current UV atlas'}</span>
+        </button>
+
+        {atlasReport && (
+          <MeshToolResult
+            title="Current UV atlas"
+            icon="grid_view"
+            rows={atlasReport.rows}
+            previewUrl={atlasReport.previewUrl}
+            previewAlt="Current UV layout"
+            onClose={onCloseAtlas}
             disabled={running}
           />
         )}

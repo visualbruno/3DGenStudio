@@ -48,6 +48,7 @@ from ..services.mesh_thumbnail import render_mesh_thumbnail
 from ..services.repair import run_repair
 from ..services.segment import run_segment
 from ..services.shape_skeleton import run_shape_skeleton
+from ..services.uv_report import run_uv_report
 from .streaming import stream_payload
 
 router = APIRouter(prefix="/meshes", tags=["meshes"])
@@ -134,6 +135,26 @@ async def auto_uv(
     return _stream_tool(
         lambda emit: run_auto_uv(mesh, opts, progress=emit, source_normals=normals, parts=part_labels),
         format, "Auto UV")
+
+
+@router.post("/uv-report")
+async def uv_report(meshFile: UploadFile = File(...)) -> dict:
+    """The mesh's CURRENT UV atlas, drawn and measured exactly like an Auto UV
+    result (same renderer, same quality stats) — read-only, nothing is changed.
+
+    Plain JSON, no SSE: it takes a second or two. `stats.has_uv` is False (and
+    `preview_b64` null) for a mesh without UVs.
+    """
+    data = await _read_upload(meshFile)
+    mesh = load_mesh(data, meshFile.filename or "mesh.glb")
+    try:
+        stats, png = await run_in_threadpool(run_uv_report, mesh)
+    except Exception as exc:  # noqa: BLE001 — surface as a clean HTTP error
+        raise HTTPException(status_code=500, detail=f"UV report failed: {exc}") from exc
+    return {
+        "stats": stats,
+        "preview_b64": base64.b64encode(png).decode("ascii") if png else None,
+    }
 
 
 @router.post("/auto-retopo")

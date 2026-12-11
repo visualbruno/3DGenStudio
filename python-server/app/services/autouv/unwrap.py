@@ -319,7 +319,11 @@ def _restore_input_faces(out_v, out_f, out_uv, out_n, out_fc, out_src, row_of_fa
     A collapsed face (two corners welded together: a sliver) is given output
     vertices at its own input positions with the UV and normal of an output
     vertex copied from the same welded vertex -- a degenerate UV triangle for a
-    face with next to no area. Returns the arrays plus the number re-added.
+    face with next to no area. All three corners copy from ONE island: a welded
+    vertex on a seam has a copy in every island it borders, and taking any copy
+    per corner stretched the sliver right across the atlas (a 3D crumb painted
+    with a streak of texture). A corner with no copy in that island takes the
+    anchor's UV instead. Returns the arrays plus the number re-added.
     """
     n_in = len(in_faces)
     row_of_input = np.full(n_in, -1, dtype=np.int64)
@@ -335,15 +339,29 @@ def _restore_input_faces(out_v, out_f, out_uv, out_n, out_fc, out_src, row_of_fa
         n_src = min(len(src), len(out_v))
         order = np.arange(n_src)[::-1]
         first[src[order]] = order                           # lowest output index wins
+        # island of every output vertex, and its copy of each welded vertex
+        vchart = np.full(len(out_v), -1, dtype=np.int64)
+        for k in range(3):
+            vchart[out_f[:, k]] = out_fc
+        copy_in = {}
+        for vi in range(n_src - 1, -1, -1):                 # lowest output index wins
+            copy_in[(int(src[vi]), int(vchart[vi]))] = vi
         corners = in_faces[missing].reshape(-1)
-        pick = first[label[corners]]
-        pick[pick < 0] = 0                                  # welded vertex used only by slivers
+        pick = np.zeros(len(corners), dtype=np.int64)
+        face_chart = np.zeros(len(missing), dtype=np.int64)
+        for j in range(len(missing)):
+            labs = label[corners[3 * j:3 * j + 3]]
+            anchor = next((int(first[l]) for l in labs if first[l] >= 0), 0)
+            ch = int(vchart[anchor])
+            face_chart[j] = max(ch, 0)
+            for k in range(3):
+                pick[3 * j + k] = copy_in.get((int(labs[k]), ch), anchor)
         base = len(out_v)
         out_v = np.concatenate([out_v, np.asarray(in_verts)[corners]])
         out_uv = np.concatenate([out_uv, out_uv[pick]])
         out_n = np.concatenate([out_n, out_n[pick]])
         out_f = np.concatenate([out_f, base + np.arange(len(corners)).reshape(-1, 3)])
-        out_fc = np.concatenate([out_fc, out_fc[np.zeros(len(missing), dtype=np.int64)]])
+        out_fc = np.concatenate([out_fc, face_chart])
         row_of_input[missing] = len(out_f) - len(missing) + np.arange(len(missing))
     return (out_v, out_f[row_of_input], out_uv, out_n, out_fc[row_of_input],
             int(len(missing)))
