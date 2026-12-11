@@ -1,0 +1,388 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "{diffusion_model}",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "2": {
+    "inputs": {
+      "double_layers": "",
+      "single_layers": "24",
+      "start_percent": 0,
+      "end_percent": 1,
+      "model": [
+        "36",
+        0
+      ]
+    },
+    "class_type": "SkipLayerGuidanceDiTSimple",
+    "_meta": {
+      "title": "SkipLayerGuidanceDiTSimple (uncond skips block 22)",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "3": {
+    "inputs": {
+      "clip_name": "qwen3.5_9b_int8_convrot.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "4": {
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "5": {
+    "inputs": {
+      "text": "",
+      "clip": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive Prompt",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "worst quality, bad anatomy, watermark, jpeg artifact",
+      "clip": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative Prompt",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "9": {
+    "inputs": {
+      "samples": [
+        "20",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "16": {
+    "inputs": {
+      "tsr_k": 0.95,
+      "tsr_sigma": 1,
+      "model": [
+        "49",
+        0
+      ]
+    },
+    "class_type": "TemporalScoreRescaling",
+    "_meta": {
+      "title": "TSR - Temporal Score Rescaling",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "20": {
+    "inputs": {
+      "add_noise": true,
+      "noise_seed": 12345,
+      "cfg": 3,
+      "model": [
+        "2",
+        0
+      ],
+      "positive": [
+        "53",
+        0
+      ],
+      "negative": [
+        "53",
+        1
+      ],
+      "sampler": [
+        "21",
+        0
+      ],
+      "sigmas": [
+        "22",
+        0
+      ],
+      "latent_image": [
+        "54",
+        0
+      ]
+    },
+    "class_type": "SamplerCustom",
+    "_meta": {
+      "title": "SamplerCustom",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "21": {
+    "inputs": {
+      "solver_type": "ER-SDE",
+      "max_stage": 3,
+      "eta": 1,
+      "s_noise": 1.05
+    },
+    "class_type": "SamplerER_SDE",
+    "_meta": {
+      "title": "SamplerER_SDE",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "22": {
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 25,
+      "denoise": 1,
+      "model": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "36": {
+    "inputs": {
+      "shift": 5,
+      "sampling": "flow",
+      "model": [
+        "16",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "ModelSamplingAuraFlow",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "49": {
+    "inputs": {
+      "lora_name": "moss_image_color_depth_control.safetensors",
+      "strength_model": 1,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "53": {
+    "inputs": {
+      "strength": 1,
+      "start_percent": 0,
+      "end_percent": 0.6,
+      "positive": [
+        "5",
+        0
+      ],
+      "negative": [
+        "6",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ],
+      "depth_map": [
+        "76:75",
+        0
+      ]
+    },
+    "class_type": "MOSSImageControl",
+    "_meta": {
+      "title": "MOSS-Image Color/Depth Control",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "54": {
+    "inputs": {
+      "width": [
+        "61",
+        0
+      ],
+      "height": [
+        "61",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyLatentImage",
+    "_meta": {
+      "title": "Empty Latent Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "55": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "61": {
+    "inputs": {
+      "image": [
+        "77",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "Get Image Size",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "77": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "megapixels": 1,
+      "resolution_steps": 16,
+      "image": [
+        "55",
+        0
+      ]
+    },
+    "class_type": "ImageScaleToTotalPixels",
+    "_meta": {
+      "title": "Scale Image to Total Pixels",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "81": {
+    "inputs": {
+      "mask": "",
+      "width": 512,
+      "height": 512,
+      "bg_color": "#000000"
+    },
+    "class_type": "Painter",
+    "_meta": {
+      "title": "Painter",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "86": {
+    "inputs": {
+      "images": [
+        "9",
+        0
+      ]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "Preview Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "76:73": {
+    "inputs": {
+      "model_name": "moge_3_vitg_fp16.safetensors"
+    },
+    "class_type": "LoadMoGeModel",
+    "_meta": {
+      "title": "Load MoGe Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "76:74": {
+    "inputs": {
+      "resolution_level": 9,
+      "fov_x_degrees": 0,
+      "batch_size": 4,
+      "force_projection": true,
+      "apply_mask": true,
+      "refine_steps": 3,
+      "moge_model": [
+        "76:73",
+        0
+      ],
+      "image": [
+        "77",
+        0
+      ]
+    },
+    "class_type": "MoGeInference",
+    "_meta": {
+      "title": "Run MoGe Inference",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "76:75": {
+    "inputs": {
+      "output": "depth",
+      "moge_geometry": [
+        "76:74",
+        0
+      ]
+    },
+    "class_type": "MoGeRender",
+    "_meta": {
+      "title": "Render MoGe Geometry",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  }
+}

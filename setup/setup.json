@@ -1072,6 +1072,13 @@
 				{ "FileName": "flux2-vae.safetensors",            "Url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/vae/flux2-vae.safetensors?download=true",                          "Size": 0.34 }
 			],
 			"TextEncoder": [{ "FileName": "qwen3.5_9b_int8_convrot.safetensors", "Url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_int8_convrot.safetensors?download=true",          "Size": 9.75 }],
+			"LoRA":[
+				{ "FileName": "moss_image_color_depth_control.safetensors", "Url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/loras/moss_image_color_depth_control.safetensors?download=true",          "Size": 0.31 },
+				{ "FileName": "moss_image_edit_lora_rank_64_bf16.safetensors", "Url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/loras/moss_image_edit_lora_rank_64_bf16.safetensors?download=true",          "Size": 0.29 }
+			],
+			"GeometryEstimation":[
+				{ "FileName": "moge_3_vitg_fp16.safetensors", "Url": "https://huggingface.co/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_3_vitg_fp16.safetensors?download=true",          "Size": 2.5 }			
+			],
 			"Workflows": [
 				{
 					"Name": "Gen Image with MOSS",
@@ -1088,7 +1095,33 @@
 					"Outputs": [
 						{ "Node": "40", "Name": "Save Image", "Type": "Image" }
 					]
-				}
+				},
+				{
+					"Name": "Gen Image from Image with MOSS",
+					"File": "setup/Gen Image from Image with MOSS.json",
+					"Inputs": [
+						{ "Node": "5", "Input": "text",  "Name": "Prompt", "Type": "String" },
+						{ "Node": "55", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+						{ "Node": "20",  "Input": "noise_seed",  "Name": "Seed",   "Type": "Number" },
+						{ "Node": "22",  "Input": "steps", "Name": "Steps",  "Type": "Number" }
+					],
+					"Outputs": [
+						{ "Node": "86", "Name": "Save Image", "Type": "Image" }
+					]
+				},
+				{
+					"Name": "Edit Image with MOSS",
+					"File": "setup/Edit Image with MOSS.json",
+					"Inputs": [
+						{ "Node": "39", "Input": "prompt",  "Name": "Prompt", "Type": "String" },
+						{ "Node": "8", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+						{ "Node": "37",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+						{ "Node": "37",  "Input": "steps", "Name": "Steps",  "Type": "Number" }
+					],
+					"Outputs": [
+						{ "Node": "41", "Name": "Save Image", "Type": "Image" }
+					]
+				}				
 			]
 		},
 		{
