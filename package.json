@@ -60,7 +60,6 @@
     "remark-gfm": "^4.0.1",
     "sqlite3": "^6.0.1",
     "systeminformation": "^5.31.5",
-    "tencentcloud-sdk-nodejs-intl-en": "^3.0.1352",
     "three": "^0.185.1",
     "three-bvh-csg": "^0.0.18",
     "three-mesh-bvh": "^0.9.9",
@@ -101,9 +100,6 @@
     },
     "app-builder-lib": {
       "minimatch@^10": "^11.0.10"
-    },
-    "tencentcloud-sdk-nodejs-intl-en": {
-      "uuid": "^11.1.1"
     }
   },
   "allowScripts": {

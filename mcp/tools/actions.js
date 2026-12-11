@@ -12,7 +12,7 @@ function buildMeshPollRequest(submit, base) {
   if (provider.includes('tencent')) {
     return {
       path: '/meshes/generate/tencent/result',
-      body: { ...base, jobId: submit.jobId, region: submit.region }
+      body: { ...base, jobId: submit.jobId, modelVersion: submit.modelVersion }
     };
   }
   if (provider.includes('tripo')) {
@@ -37,12 +37,15 @@ const HITEM_MESH_API_ID = 'hitem_meshgeneration';
 // default instead of an opaque options blob. Keep in sync with server.js and
 // src/utils/kanbanHelpers.js.
 const TENCENT_MESH_OPTIONS = {
-  region: z.enum(['ap-singapore', 'eu-frankfurt', 'na-siliconvalley']).describe('Tencent Cloud region — REQUIRED (no default).'),
-  modelVersion: z.enum(['3.0', '3.1']).default('3.0').describe('Hunyuan3D model version. LowPoly generation requires 3.0.'),
-  generationType: z.enum(['Normal', 'LowPoly', 'Geometry']).default('Normal').describe('Generation mode. LowPoly requires modelVersion 3.0.'),
-  polygonType: z.enum(['triangle', 'quadrilaterial']).default('triangle').describe('Polygon type — only applied when generationType is LowPoly.'),
-  faceCount: z.number().int().min(3000).max(1500000).default(500000).describe('Target face count (3000–1,500,000).'),
-  enablePBR: z.boolean().default(false).describe('Generate a PBR-ready mesh.')
+  modelVersion: z.enum(['hy-3d-3.6', 'hy-3d-3.1']).default('hy-3d-3.6').describe('Hunyuan3D model (Tencent TokenHub). hy-3d-3.6 adds faceStrict/textureResolution/seamless/bakeLighting/style.'),
+  generationType: z.enum(['Normal', 'Geometry']).default('Normal').describe('Normal = textured mesh; Geometry = untextured mesh.'),
+  faceCount: z.number().int().min(1000).max(2000000).default(500000).describe('Target face count: hy-3d-3.6 accepts 1000–2,000,000, hy-3d-3.1 accepts 3000–1,500,000.'),
+  enablePBR: z.boolean().default(false).describe('Generate PBR textures (Normal only).'),
+  faceStrict: z.boolean().default(false).describe('hy-3d-3.6 only: force the exact face count instead of letting the model adapt it.'),
+  textureResolution: z.enum(['2k', '4k', '8k']).default('4k').describe('hy-3d-3.6 only, Normal only: texture resolution.'),
+  seamless: z.boolean().default(false).describe('hy-3d-3.6 only, Normal only: prioritise fewer texture seams over detail.'),
+  bakeLighting: z.boolean().default(false).describe('hy-3d-3.6 only, Normal only: bake the input image lighting into the texture.'),
+  style: z.enum(['qinghuaci', 'china_style', 'sculpture', 'cartoon', 'cyberpunk']).optional().describe('hy-3d-3.6 only, text-to-3D (prompt) only: style preset. Ignored with an imageSource.')
 };
 
 const TRIPO_MESH_OPTIONS = {
@@ -188,7 +191,7 @@ async function runMeshGeneration(api, notifyMutation, args, extra) {
       ...(tags?.length ? { tags } : {}),
       ...(submit.jobId ? { jobId: submit.jobId } : {}),
       ...(submit.taskId ? { taskId: submit.taskId } : {}),
-      ...(submit.region ? { region: submit.region } : {}),
+      ...(submit.modelVersion ? { modelVersion: submit.modelVersion } : {}),
       ...(submit.cardId ? { cardId: submit.cardId } : {}),
       lastStatus: outcome.lastStatus
     };
@@ -273,7 +276,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       nodeId: z.number().int().optional().describe('Graph node to attach the generated mesh to (graph projects). The correct way to fill a node; a graph node id passed as cardId is auto-routed here.'),
       cardId: z.union([z.number().int(), z.string()]).optional(),
       parentAssetId: z.number().int().optional(),
-      options: z.record(z.string(), z.any()).default({}).describe('Provider options, e.g. Tencent: region, modelVersion, enablePBR, faceCount, generationType, polygonType; Tripo: modelVersion, texture, pbr, quad, faceLimit, …. Prefer the dedicated generate_mesh_tencent / generate_mesh_tripo / generate_mesh_hitem tools, which document and validate every option.'),
+      options: z.record(z.string(), z.any()).default({}).describe('Provider options, e.g. Tencent: modelVersion (hy-3d-3.6 / hy-3d-3.1), generationType, faceCount, enablePBR, textureResolution; Tripo: modelVersion, texture, pbr, quad, faceLimit, …. Prefer the dedicated generate_mesh_tencent / generate_mesh_tripo / generate_mesh_hitem tools, which document and validate every option.'),
       tags: tagsInput,
       timeoutSeconds: z.number().int().min(30).max(3600).default(1200),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
@@ -282,13 +285,13 @@ export function registerActionTools(server, { api, notifyMutation }) {
 
   server.registerTool('generate_mesh_tencent', {
     title: 'Generate 3D mesh (Tencent Hunyuan3D)',
-    description: 'Generate a 3D mesh with Tencent Cloud Hunyuan3D and save it as a project asset. Provide EITHER prompt (text-to-3D) OR imageSource (image-to-3D), not both. Every Tencent parameter is exposed under `options` with its enum/range and default; region is required. Submits and polls until ready (streams progress), returning the saved mesh assets (or job info on timeout). Requires Tencent Cloud credentials configured in Settings.',
+    description: 'Generate a 3D mesh with Tencent Hunyuan3D (hy-3d-3.6 / hy-3d-3.1, via Tencent TokenHub) and save it as a project asset. Provide EITHER prompt (text-to-3D) OR imageSource (image-to-3D, max 6 MB), not both. Every Tencent parameter is exposed under `options` with its enum/range and default. Submits and polls until ready (streams progress), returning the saved mesh assets (or job info on timeout). Requires the Tencent TokenHub API key configured in Settings.',
     inputSchema: {
       projectId: z.number().int(),
       name: z.string().min(1),
       prompt: z.string().optional().describe('Text prompt (text-to-3D). Provide this OR imageSource.'),
       imageSource: z.union([z.number().int(), z.string()]).optional().describe('Source image: asset id or stored filePath (image-to-3D). Provide this OR prompt.'),
-      options: z.object(TENCENT_MESH_OPTIONS).describe('Tencent Hunyuan3D parameters (region is required).'),
+      options: z.object(TENCENT_MESH_OPTIONS).default({}).describe('Tencent Hunyuan3D parameters (all optional).'),
       nodeId: z.number().int().optional().describe('Graph node to attach the generated mesh to (graph projects). The correct way to fill a node; a graph node id passed as cardId is auto-routed here.'),
       cardId: z.union([z.number().int(), z.string()]).optional(),
       parentAssetId: z.number().int().optional(),
@@ -335,14 +338,14 @@ export function registerActionTools(server, { api, notifyMutation }) {
 
   server.registerTool('get_mesh_result', {
     title: 'Get mesh generation result',
-    description: 'Retrieve and finish an async mesh-generation job (Tencent / Tripo / Hitem3D) — use this when the original generate_mesh* call returned {status:"running"} after timing out. The generated mesh is NOT saved to the project until a result poll sees the job complete, so this tool is required to recover a timed-out job (list_assets will not show it before then). It polls the provider until the mesh is ready, saves it, and returns the assets. Pass the ids from the timeout payload: Tripo/Hitem3D use taskId; Tencent uses jobId + region. It is safe to call repeatedly.',
+    description: 'Retrieve and finish an async mesh-generation job (Tencent / Tripo / Hitem3D) — use this when the original generate_mesh* call returned {status:"running"} after timing out. The generated mesh is NOT saved to the project until a result poll sees the job complete, so this tool is required to recover a timed-out job (list_assets will not show it before then). It polls the provider until the mesh is ready, saves it, and returns the assets. Pass the ids from the timeout payload: Tripo/Hitem3D use taskId; Tencent uses jobId + modelVersion. It is safe to call repeatedly.',
     inputSchema: {
       projectId: z.number().int(),
       name: z.string().min(1).describe('The same name the job was submitted with (used to save the asset)'),
       provider: z.enum(['tencent', 'tripo', 'hitem']).describe('Provider the job was submitted to'),
       taskId: z.string().optional().describe('Tripo AI / Hitem3D job id (from the timeout payload)'),
-      jobId: z.string().optional().describe('Tencent Cloud job id (from the timeout payload)'),
-      region: z.enum(['ap-singapore', 'eu-frankfurt', 'na-siliconvalley']).optional().describe('Tencent Cloud region the job was submitted in (required for Tencent)'),
+      jobId: z.string().optional().describe('Tencent Hunyuan3D job id (from the timeout payload)'),
+      modelVersion: z.enum(['hy-3d-3.6', 'hy-3d-3.1']).optional().describe('Tencent model the job was submitted with (from the timeout payload; defaults to hy-3d-3.6)'),
       selectedApi: z.string().optional().describe('Provider id override (defaults to the standard id for the provider)'),
       prompt: z.string().optional().describe('Original prompt (stored in asset metadata; optional)'),
       cardId: z.union([z.number().int(), z.string()]).optional().describe('Kanban card the job is attached to (from the timeout payload)'),
@@ -354,7 +357,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
     }
   }, toolHandler(async (args, extra) => {
     const {
-      projectId, name, provider, taskId, jobId, region, selectedApi, prompt,
+      projectId, name, provider, taskId, jobId, modelVersion, selectedApi, prompt,
       cardId, parentAssetId, nodeId, tags, timeoutSeconds = 600, pollIntervalSeconds = 10
     } = args;
     const reportProgress = createProgressReporter(extra);
@@ -364,8 +367,8 @@ export function registerActionTools(server, { api, notifyMutation }) {
     const effectiveSelectedApi = selectedApi || providerIds[provider];
     const providerLabel = providerLabels[provider];
 
-    if (provider === 'tencent' && (!jobId || !region)) {
-      throw new Error('Tencent result lookup requires both jobId and region (from the timeout payload).');
+    if (provider === 'tencent' && !jobId) {
+      throw new Error('Tencent result lookup requires jobId (from the timeout payload).');
     }
     if ((provider === 'tripo' || provider === 'hitem') && !taskId) {
       throw new Error(`${providerLabel} result lookup requires taskId (from the timeout payload).`);
@@ -373,7 +376,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
 
     // buildMeshPollRequest keys off the provider label substring and the ids.
     const pollRequest = buildMeshPollRequest(
-      { provider: providerLabel, jobId, taskId, region },
+      { provider: providerLabel, jobId, taskId, modelVersion },
       { projectId, name, prompt: prompt || '', cardId: cardId ?? null, selectedApi: effectiveSelectedApi, parentAssetId: parentAssetId ?? null }
     );
     if (!pollRequest) throw new Error(`Unknown mesh provider: ${provider}`);
@@ -399,7 +402,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
         name,
         ...(jobId ? { jobId } : {}),
         ...(taskId ? { taskId } : {}),
-        ...(region ? { region } : {}),
+        ...(modelVersion ? { modelVersion } : {}),
         lastStatus: outcome.lastStatus
       };
     }

@@ -3,10 +3,6 @@ import {
   HITEM_FACE_MIN,
   HITEM_MODEL_VERSION_OPTIONS,
   HITEM_REQUEST_TYPE_OPTIONS,
-  TENCENT_GENERATION_TYPE_OPTIONS,
-  TENCENT_MODEL_VERSION_OPTIONS,
-  TENCENT_POLYGON_TYPE_OPTIONS,
-  TENCENT_REGION_OPTIONS,
   TRIPO_GEOMETRY_QUALITY_OPTIONS,
   TRIPO_MODEL_VERSION_OPTIONS,
   TRIPO_ORIENTATION_OPTIONS,
@@ -18,8 +14,9 @@ import {
   isTripoMeshGenerationApi,
   isTripoPSeriesModel
 } from '../../utils/kanbanHelpers'
+import TencentMeshOptions from './TencentMeshOptions'
 
-// Provider-specific mesh generation fields (Tencent Cloud / Tripo AI / Hitem3D).
+// Provider-specific mesh generation fields (Tencent Hunyuan3D / Tripo AI / Hitem3D).
 // Shared between the per-card action menu and the "Add New Mesh" draft.
 // `draft` holds the current option values; `onChange(field, value)` mutates them.
 export default function MeshGenApiOptions({ draft, onChange }) {
@@ -32,83 +29,8 @@ export default function MeshGenApiOptions({ draft, onChange }) {
   if (isTencent) {
     return (
       <>
-        <div className="params-card__field">
-          <label className="params-card__label font-label">Region</label>
-          <select
-            className="image-card__attribute-select"
-            value={draft.region}
-            onChange={event => onChange('region', event.target.value)}
-          >
-            {TENCENT_REGION_OPTIONS.map(option => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="params-card__field">
-          <label className="params-card__label font-label">Model</label>
-          <select
-            className="image-card__attribute-select"
-            value={draft.modelVersion}
-            onChange={event => onChange('modelVersion', event.target.value)}
-          >
-            {TENCENT_MODEL_VERSION_OPTIONS.map(option => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="params-card__field">
-          <label className="params-card__label font-label">Generation Type</label>
-          <select
-            className="image-card__attribute-select"
-            value={draft.generationType}
-            onChange={event => onChange('generationType', event.target.value)}
-          >
-            {TENCENT_GENERATION_TYPE_OPTIONS.map(option => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
-        </div>
-
-        {draft.generationType === 'LowPoly' && (
-          <div className="params-card__field">
-            <label className="params-card__label font-label">Polygon Type</label>
-            <select
-              className="image-card__attribute-select"
-              value={draft.polygonType}
-              onChange={event => onChange('polygonType', event.target.value)}
-            >
-              {TENCENT_POLYGON_TYPE_OPTIONS.map(option => (
-                <option key={option} value={option}>{option}</option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="params-card__field">
-          <label className="params-card__label font-label">Face Count</label>
-          <input
-            type="number"
-            min="3000"
-            max="1500000"
-            className="params-card__input"
-            value={draft.faceCount}
-            onChange={event => onChange('faceCount', event.target.value)}
-          />
-        </div>
-
-        <div className="params-card__field">
-          <label className="params-card__label font-label">Enable PBR</label>
-          <label className="params-card__checkbox-label">
-            <div className={`params-card__checkbox ${draft.enablePBR ? 'params-card__checkbox--checked' : 'params-card__checkbox--unchecked'}`} onClick={() => onChange('enablePBR', !draft.enablePBR)}>
-              {draft.enablePBR && <span className="material-symbols-outlined" style={{ fontSize: '10px', color: 'var(--on-tertiary)', fontWeight: 700 }}>check</span>}
-            </div>
-            <span>Generate a PBR-ready mesh</span>
-          </label>
-        </div>
-
-        <p className="image-card__param-hint">Provide either a prompt or an image source for Tencent Cloud mesh generation.</p>
+        <TencentMeshOptions draft={draft} onChange={onChange} />
+        <p className="image-card__param-hint">Provide either a prompt or an image source for Tencent Hunyuan3D mesh generation.</p>
       </>
     )
   }

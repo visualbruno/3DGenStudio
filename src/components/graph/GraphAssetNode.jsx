@@ -8,10 +8,6 @@ import {
   HITEM_FACE_MIN,
   HITEM_MODEL_VERSION_OPTIONS,
   HITEM_REQUEST_TYPE_OPTIONS,
-  TENCENT_GENERATION_TYPE_OPTIONS,
-  TENCENT_MODEL_VERSION_OPTIONS,
-  TENCENT_POLYGON_TYPE_OPTIONS,
-  TENCENT_REGION_OPTIONS,
   TRIPO_GEOMETRY_QUALITY_OPTIONS,
   TRIPO_MODEL_VERSION_OPTIONS,
   TRIPO_ORIENTATION_OPTIONS,
@@ -44,6 +40,7 @@ import {
   resolveSelectedInputSource
 } from '../../utils/graphHelpers'
 import { getWorkflowEnumOptions, resolveWorkflowEnumValue } from '../../utils/workflowEnums'
+import TencentMeshOptions from '../kanban/TencentMeshOptions'
 import {
   WORKFLOW_INPUT_NONE,
   WORKFLOW_INPUT_NONE_HINT,
@@ -901,79 +898,11 @@ const GraphAssetNode = memo(function GraphAssetNode({ data }) {
                     </>
                   )}
                   {isTencentMeshApi && (
-                    <>
-                      <div className="params-card__field">
-                        <label className="params-card__label font-label">Region</label>
-                        <select
-                          className="params-card__select nodrag"
-                          value={draft.region || 'eu-frankfurt'}
-                          onChange={event => data.onDraftFieldChange?.(data.id, 'region', event.target.value)}
-                        >
-                          {TENCENT_REGION_OPTIONS.map(option => (
-                            <option key={option} value={option}>{option}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="params-card__field">
-                        <label className="params-card__label font-label">Model</label>
-                        <select
-                          className="params-card__select nodrag"
-                          value={draft.modelVersion || '3.0'}
-                          onChange={event => data.onDraftFieldChange?.(data.id, 'modelVersion', event.target.value)}
-                        >
-                          {TENCENT_MODEL_VERSION_OPTIONS.map(option => (
-                            <option key={option} value={option}>{option}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="params-card__field">
-                        <label className="params-card__label font-label">Generation Type</label>
-                        <select
-                          className="params-card__select nodrag"
-                          value={draft.generationType || 'Normal'}
-                          onChange={event => data.onDraftFieldChange?.(data.id, 'generationType', event.target.value)}
-                        >
-                          {TENCENT_GENERATION_TYPE_OPTIONS.map(option => (
-                            <option key={option} value={option}>{option}</option>
-                          ))}
-                        </select>
-                      </div>
-                      {draft.generationType === 'LowPoly' && (
-                        <div className="params-card__field">
-                          <label className="params-card__label font-label">Polygon Type</label>
-                          <select
-                            className="params-card__select nodrag"
-                            value={draft.polygonType || 'triangle'}
-                            onChange={event => data.onDraftFieldChange?.(data.id, 'polygonType', event.target.value)}
-                          >
-                            {TENCENT_POLYGON_TYPE_OPTIONS.map(option => (
-                              <option key={option} value={option}>{option}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      <div className="params-card__field">
-                        <label className="params-card__label font-label">Face Count</label>
-                        <input
-                          type="number"
-                          min="3000"
-                          max="1500000"
-                          className="params-card__input nodrag"
-                          placeholder="Face count"
-                          value={draft.faceCount ?? 500000}
-                          onChange={event => data.onDraftFieldChange?.(data.id, 'faceCount', event.target.value)}
-                        />
-                      </div>
-                      <label className="params-card__checkbox-label nodrag">
-                        <div
-                          className={`params-card__checkbox ${draft.enablePBR ? 'params-card__checkbox--checked' : 'params-card__checkbox--unchecked'}`}
-                          onClick={() => data.onDraftFieldChange?.(data.id, 'enablePBR', !draft.enablePBR)}
-                        >
-                          {draft.enablePBR && <span className="material-symbols-outlined" style={{ fontSize: '10px', color: 'var(--on-tertiary)', fontWeight: 700 }}>check</span>}
-                        </div>
-                        <span>Enable PBR</span>
-                      </label>
-                    </>
+                    <TencentMeshOptions
+                      variant="graph"
+                      draft={draft}
+                      onChange={(field, value) => data.onDraftFieldChange?.(data.id, field, value)}
+                    />
                   )}
                   {isHitemMeshApi && (
                     <>

@@ -22,13 +22,10 @@ export const DEFAULT_CUSTOM_API_TYPE = 'image-generation'
 export const TENCENT_MESH_GENERATION_API_ID = 'tencent_meshgeneration'
 export const TRIPO_MESH_GENERATION_API_ID = 'tripo_meshgeneration'
 export const HITEM_MESH_GENERATION_API_ID = 'hitem_meshgeneration'
-export const TENCENT_MESH_API_OPTION = { id: TENCENT_MESH_GENERATION_API_ID, name: 'Tencent Cloud · Hunyuan3D Pro' }
+export const TENCENT_MESH_API_OPTION = { id: TENCENT_MESH_GENERATION_API_ID, name: 'Tencent · Hunyuan3D' }
 export const TRIPO_MESH_API_OPTION = { id: TRIPO_MESH_GENERATION_API_ID, name: 'Tripo AI' }
 export const HITEM_MESH_API_OPTION = { id: HITEM_MESH_GENERATION_API_ID, name: 'Hitem3D' }
-export const TENCENT_REGION_OPTIONS = ['ap-singapore', 'eu-frankfurt', 'na-siliconvalley']
-export const TENCENT_MODEL_VERSION_OPTIONS = ['3.0', '3.1']
-export const TENCENT_GENERATION_TYPE_OPTIONS = ['Normal', 'LowPoly', 'Geometry']
-export const TENCENT_POLYGON_TYPE_OPTIONS = ['triangle', 'quadrilaterial']
+export { TENCENT_GENERATION_TYPE_OPTIONS, TENCENT_MODEL_VERSION_OPTIONS } from './tencentMesh'
 export const TRIPO_MODEL_VERSION_OPTIONS = ['v3.0-20250812', 'v3.1-20260211', 'P1-20260311', 'P2-20260801']
 export const TRIPO_P_SERIES_MODEL_VERSIONS = ['P1-20260311', 'P2-20260801']
 export const TRIPO_TEXTURE_ALIGNMENT_OPTIONS = ['original_image', 'geometry']
@@ -102,7 +99,6 @@ export function canFetchTencentMeshResult(metadata = {}, status = null) {
     && status === 'processing'
     && ['RUN', 'WAIT'].includes(String(metadata?.jobStatus || '').toUpperCase())
     && metadata?.jobId
-    && metadata?.region
 }
 
 export function canFetchTripoMeshResult(metadata = {}, status = null) {

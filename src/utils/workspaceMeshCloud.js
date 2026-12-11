@@ -1,11 +1,21 @@
 // Workspace → Mesh module: the cloud mesh APIs (Tripo AI, Hitem3D, Tencent
-// Cloud Hunyuan3D). Each is described as data — its controls, defaults and how
+// Hunyuan3D via TokenHub). Each is described as data — its controls, defaults and how
 // they become the /api/meshes/generate body — so the panel renders them all with
 // one set of Workspace fields.
 //
 // These APIs are asynchronous: /api/meshes/generate answers with a task / job
 // id, and /api/meshes/generate/<provider>/result is polled until the mesh is
 // ready (see useWorkspaceCloudTasks).
+
+import {
+  TENCENT_DEFAULT_MODEL,
+  TENCENT_MODEL_VERSION_OPTIONS,
+  TENCENT_TEXTURE_RESOLUTION_OPTIONS,
+  getTencentFaceRange,
+  hasTencentExtendedOptions,
+  normalizeTencentGenerationType,
+  normalizeTencentModel
+} from './tencentMesh'
 
 export const CLOUD_MESH_MODELS = [
   {
@@ -32,13 +42,12 @@ export const CLOUD_MESH_MODELS = [
   {
     id: 'tencent',
     api: 'tencent_meshgeneration',
-    label: 'Hunyuan3D Pro (Tencent Cloud)',
+    label: 'Hunyuan3D (Tencent)',
     provider: 'Tencent Cloud',
     tabs: ['single'],
     resultPath: '/meshes/generate/tencent/result',
-    hasKey: settings => Boolean(String(settings?.apis?.tencentcloud?.secretId || '').trim()
-      && String(settings?.apis?.tencentcloud?.secretKey || '').trim()),
-    keyHint: 'Tencent Cloud Secret Id and Secret Key'
+    hasKey: settings => Boolean(String(settings?.apis?.tencentcloud?.apiKey || '').trim()),
+    keyHint: 'Tencent TokenHub API key'
   }
 ]
 
@@ -96,12 +105,14 @@ export const CLOUD_MESH_DEFAULTS = {
     pbr: false
   },
   tencent: {
-    region: 'eu-frankfurt',
-    modelVersion: '3.0',
+    modelVersion: TENCENT_DEFAULT_MODEL,
     generationType: 'Normal',
-    polygonType: 'triangle',
     faces: 500000,
-    pbr: false
+    pbr: false,
+    faceStrict: false,
+    textureResolution: '4k',
+    seamless: false,
+    bakeLighting: false
   }
 }
 
@@ -124,7 +135,7 @@ export function cloudFaceRange(model, options) {
     return { min: 1000, max: 1500000 }
   }
   if (model.id === 'hitem') return { min: 100000, max: 2000000 }
-  return { min: 3000, max: 1500000 }
+  return getTencentFaceRange(options?.modelVersion)
 }
 
 // Whether the provider takes a seed, and whether it has a texture on/off.
@@ -192,39 +203,52 @@ export function cloudMeshFields(model, options, tab) {
     }
   }
 
+  // Workspace sends an image, so the text-to-3D style option never applies.
+  const extended = hasTencentExtendedOptions(options?.modelVersion)
+  const textured = normalizeTencentGenerationType(options?.generationType) === 'Normal'
   return {
     main: [
-      { key: 'modelVersion', label: 'Model', kind: 'select', options: ['3.0', '3.1'] },
+      { key: 'modelVersion', label: 'Model', kind: 'select', options: TENCENT_MODEL_VERSION_OPTIONS },
       {
         key: 'generationType',
         label: 'Generation Type',
         kind: 'select',
         options: [
           { value: 'Normal', label: 'Textured' },
-          { value: 'Geometry', label: 'Geometry only' },
-          ...(options?.modelVersion === '3.0' ? [{ value: 'LowPoly', label: 'Low Poly' }] : [])
+          { value: 'Geometry', label: 'Geometry only' }
         ]
       },
-      ...(options?.generationType === 'LowPoly'
-        ? [{ key: 'polygonType', label: 'Polygons', kind: 'select', options: [{ value: 'triangle', label: 'Triangles' }, { value: 'quadrilaterial', label: 'Quads' }] }]
+      ...(extended && textured
+        ? [{ key: 'textureResolution', label: 'Texture Resolution', kind: 'select', options: TENCENT_TEXTURE_RESOLUTION_OPTIONS }]
         : [])
     ],
-    advanced: [
-      { key: 'region', label: 'Region', kind: 'select', options: ['eu-frankfurt', 'ap-singapore', 'na-siliconvalley'] }
-    ]
+    advanced: extended
+      ? [
+        { key: 'faceStrict', label: 'Strict Face Count', kind: 'switch' },
+        ...(textured
+          ? [
+            { key: 'seamless', label: 'Seamless Texture (less detail)', kind: 'switch' },
+            { key: 'bakeLighting', label: 'Bake Input Lighting', kind: 'switch' }
+          ]
+          : [])
+      ]
+      : []
   }
 }
 
 // Keep dependent options valid after a change (a model switch can remove the
-// chosen resolution, or Low Poly).
+// chosen resolution; Tencent options saved before TokenHub hold old models).
 export function normalizeCloudOptions(model, options) {
   const next = { ...options }
   if (model.id === 'hitem') {
     const resolutions = HITEM_RESOLUTIONS[next.hitemModel] || HITEM_RESOLUTIONS['hitem3dv2.1']
     if (!resolutions.includes(next.hitemResolution)) next.hitemResolution = resolutions[resolutions.length - 1]
   }
-  if (model.id === 'tencent' && next.generationType === 'LowPoly' && next.modelVersion !== '3.0') {
-    next.generationType = 'Normal'
+  if (model.id === 'tencent') {
+    next.modelVersion = normalizeTencentModel(next.modelVersion)
+    next.generationType = normalizeTencentGenerationType(next.generationType)
+    delete next.region
+    delete next.polygonType
   }
   if (next.faces != null) {
     const { min, max } = cloudFaceRange(model, next)
@@ -282,14 +306,22 @@ export function buildCloudMeshRequest(model, options, { projectId, name, imageSo
     }
   }
 
+  const tencentModel = normalizeTencentModel(options.modelVersion)
+  const generationType = normalizeTencentGenerationType(options.generationType)
   return {
     ...body,
-    region: options.region,
-    modelVersion: options.modelVersion,
-    generationType: options.generationType,
-    polygonType: options.polygonType,
+    modelVersion: tencentModel,
+    generationType,
     faceCount: options.faces,
-    enablePBR: options.generationType !== 'Geometry' && options.pbr
+    enablePBR: generationType !== 'Geometry' && options.pbr,
+    ...(hasTencentExtendedOptions(tencentModel)
+      ? {
+        faceStrict: Boolean(options.faceStrict),
+        textureResolution: options.textureResolution || '4k',
+        seamless: Boolean(options.seamless),
+        bakeLighting: Boolean(options.bakeLighting)
+      }
+      : {})
   }
 }
 
@@ -302,7 +334,7 @@ export function cloudTaskFromSubmit(model, response, extra = {}) {
     modelId: model.id,
     taskId: response.taskId || null,
     jobId: response.jobId || null,
-    region: response.region || null,
+    modelVersion: response.modelVersion || null,
     createdAt: Date.now(),
     ...extra
   }
@@ -319,7 +351,7 @@ export function buildCloudResultRequest(task, projectId) {
       name: task.name,
       selectedApi: model.api,
       detachedAsset: true,
-      ...(task.jobId ? { jobId: task.jobId, region: task.region } : { taskId: task.taskId })
+      ...(task.jobId ? { jobId: task.jobId, modelVersion: task.modelVersion } : { taskId: task.taskId })
     }
   }
 }

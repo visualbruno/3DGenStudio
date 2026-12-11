@@ -41,12 +41,8 @@ import {
   SINGLE_MESH_TOOL_NODE_KINDS,
   HITEM_MESH_API_OPTION,
   HITEM_MESH_GENERATION_API_ID,
-  TENCENT_GENERATION_TYPE_OPTIONS,
   TENCENT_MESH_API_OPTION,
   TENCENT_MESH_GENERATION_API_ID,
-  TENCENT_MODEL_VERSION_OPTIONS,
-  TENCENT_POLYGON_TYPE_OPTIONS,
-  TENCENT_REGION_OPTIONS,
   TRIPO_GEOMETRY_QUALITY_OPTIONS,
   TRIPO_MESH_API_OPTION,
   TRIPO_MESH_GENERATION_API_ID,
@@ -112,6 +108,7 @@ import { autoRig as runAutoRigService, ensureDesktopService, DEFAULT_AUTO_RIG_OP
 import { DEFAULT_FLATTEN_OPTIONS, FLATTEN_SHADERS, flattenMeshMaterials, toUnlitGlb } from '../utils/meshFlatten'
 import usePasteImageFiles from '../hooks/usePasteImageFiles'
 import { saveWorkflowDefaults } from '../utils/workflowDefaults'
+import { buildTencentMeshRequestFields, getTencentDraftDefaults, normalizeTencentModel } from '../utils/tencentMesh'
 import {
   WORKFLOW_INPUT_NONE,
   isWorkflowInputNone,
@@ -453,12 +450,7 @@ export default function GraphPage({ project }) {
       inputBindings: mode === 'comfy'
         ? createWorkflowDraftBindings(defaultWorkflow, inputSources, ['image'])
         : {},
-      region: 'eu-frankfurt',
-      modelVersion: '3.0',
-      enablePBR: false,
-      faceCount: 500000,
-      generationType: 'Normal',
-      polygonType: 'triangle',
+      ...getTencentDraftDefaults(),
       modelSeed: '',
       enableImageAutofix: false,
       faceLimit: '',
@@ -1453,16 +1445,10 @@ export default function GraphPage({ project }) {
                 : (nextDraft.selectedInputSource || getInputSourceSelectionValue(defaultImageInputSource) || libraryImageOptions[0]?.sourceReference || ''),
               modelVersion: isTripoMeshGenerationApi(value)
                 ? (TRIPO_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : 'v3.1-20260211')
-                : (TENCENT_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : '3.0')
+                : normalizeTencentModel(nextDraft.modelVersion)
             }
           }
 
-          if (field === 'generationType' && value !== 'LowPoly') {
-            nextDraft = {
-              ...nextDraft,
-              polygonType: 'triangle'
-            }
-          }
 
           if (field === 'hitemModel') {
             const resolutionOptions = getHitemResolutionOptions(value)
@@ -2435,19 +2421,20 @@ export default function GraphPage({ project }) {
             }
 
             if (isTencentMeshApi) {
+              const tencentRequestFields = buildTencentMeshRequestFields(targetDraft)
               if (Boolean(trimmedPrompt) === Boolean(effectiveSourceReference)) {
-                const validationMessage = 'Provide either a prompt or an image input for Tencent Cloud mesh generation'
+                const validationMessage = 'Provide either a prompt or an image input for Tencent Hunyuan3D mesh generation'
                 await setProcessingState('error', null, {
                   processingSource: 'Tencent Cloud',
                   selectedApi: targetDraft.selectedApi,
                   error: validationMessage,
-                  detail: 'Use either prompt-only or image-only input for Tencent Cloud',
-                  currentNodeLabel: 'Tencent Cloud input validation failed'
+                  detail: 'Use either prompt-only or image-only input for Tencent Hunyuan3D',
+                  currentNodeLabel: 'Tencent Hunyuan3D input validation failed'
                 }, {
-                  progressDetail: 'Use either prompt-only or image-only input for Tencent Cloud',
-                  currentNodeLabel: 'Tencent Cloud input validation failed'
+                  progressDetail: 'Use either prompt-only or image-only input for Tencent Hunyuan3D',
+                  currentNodeLabel: 'Tencent Hunyuan3D input validation failed'
                 })
-                pushMeshGenerationFailureNotification(validationMessage, 'Tencent Cloud · Hunyuan3D Pro')
+                pushMeshGenerationFailureNotification(validationMessage, 'Tencent · Hunyuan3D')
                 return
               }
 
@@ -2455,20 +2442,15 @@ export default function GraphPage({ project }) {
                 processingSource: 'Tencent Cloud',
                 selectedApi: targetDraft.selectedApi,
                 inputSource: effectiveSourceReference || null,
-                region: targetDraft.region,
-                modelVersion: targetDraft.modelVersion,
-                generationType: targetDraft.generationType,
-                polygonType: targetDraft.generationType === 'LowPoly' ? targetDraft.polygonType : null,
-                enablePBR: Boolean(targetDraft.enablePBR),
-                faceCount: Number(targetDraft.faceCount) || 500000,
+                ...tencentRequestFields,
                 prompt: trimmedPrompt,
                 parentAssetId: connectedMeshAssetId,
                 jobStatus: 'WAIT',
-                detail: 'Submitting Tencent Cloud mesh generation job',
-                currentNodeLabel: 'Waiting for Tencent Cloud job id'
+                detail: 'Submitting Tencent Hunyuan3D mesh generation job',
+                currentNodeLabel: 'Waiting for Tencent Hunyuan3D job id'
               }, {
-                progressDetail: 'Submitting Tencent Cloud mesh generation job',
-                currentNodeLabel: 'Waiting for Tencent Cloud job id'
+                progressDetail: 'Submitting Tencent Hunyuan3D mesh generation job',
+                currentNodeLabel: 'Waiting for Tencent Hunyuan3D job id'
               })
 
               try {
@@ -2477,67 +2459,56 @@ export default function GraphPage({ project }) {
                   name: targetDraft.name.trim(),
                   selectedApi: targetDraft.selectedApi,
                   prompt: trimmedPrompt,
-                  region: targetDraft.region,
-                  modelVersion: targetDraft.modelVersion,
-                  enablePBR: Boolean(targetDraft.enablePBR),
-                  faceCount: Number(targetDraft.faceCount) || 500000,
-                  generationType: targetDraft.generationType,
-                  polygonType: targetDraft.generationType === 'LowPoly' ? targetDraft.polygonType : undefined
+                  ...tencentRequestFields
                 })
 
                 await setProcessingState('processing', null, {
                   processingSource: 'Tencent Cloud',
                   selectedApi: response.selectedApi || targetDraft.selectedApi,
                   inputSource: effectiveSourceReference || null,
-                  region: response.region || targetDraft.region,
-                  modelVersion: targetDraft.modelVersion,
-                  generationType: targetDraft.generationType,
-                  polygonType: targetDraft.generationType === 'LowPoly' ? targetDraft.polygonType : null,
-                  enablePBR: Boolean(targetDraft.enablePBR),
-                  faceCount: Number(targetDraft.faceCount) || 500000,
+                  ...tencentRequestFields,
+                  modelVersion: response.modelVersion || tencentRequestFields.modelVersion,
                   prompt: trimmedPrompt,
                   meshName: targetDraft.name.trim(),
                   jobId: response.jobId,
                   promptId: response.jobId,
                   jobStatus: 'WAIT',
-                  detail: 'Tencent Cloud job submitted. Use GET RESULT to refresh status.',
-                  currentNodeLabel: 'Tencent Cloud job is queued',
+                  detail: 'Tencent Hunyuan3D job submitted. Use GET RESULT to refresh status.',
+                  currentNodeLabel: 'Tencent Hunyuan3D job is queued',
                   lastActionParams: buildLastActionParams({
                     source: 'API',
                     label: meshGenerationApis.find(api => api.id === targetDraft.selectedApi)?.name || 'Tencent Cloud',
                     params: [
                       { label: 'Prompt', type: 'string', value: trimmedPrompt },
                       { label: 'Image source', type: 'image', value: effectiveSourceReference || '' },
-                      { label: 'Region', type: 'string', value: response.region || targetDraft.region },
-                      { label: 'Model version', type: 'string', value: targetDraft.modelVersion },
-                      { label: 'Generation type', type: 'string', value: targetDraft.generationType },
-                      { label: 'Polygon type', type: 'string', value: targetDraft.generationType === 'LowPoly' ? targetDraft.polygonType : '' },
-                      { label: 'Enable PBR', type: 'boolean', value: Boolean(targetDraft.enablePBR) },
-                      { label: 'Face count', type: 'number', value: Number(targetDraft.faceCount) || 500000 }
+                      { label: 'Model', type: 'string', value: response.modelVersion || tencentRequestFields.modelVersion },
+                      { label: 'Generation type', type: 'string', value: tencentRequestFields.generationType },
+                      { label: 'Face count', type: 'number', value: tencentRequestFields.faceCount },
+                      { label: 'Enable PBR', type: 'boolean', value: tencentRequestFields.enablePBR }
                     ]
                   })
                 }, {
-                  progressDetail: 'Tencent Cloud job submitted. Use GET RESULT to refresh status.',
-                  currentNodeLabel: 'Tencent Cloud job is queued'
+                  progressDetail: 'Tencent Hunyuan3D job submitted. Use GET RESULT to refresh status.',
+                  currentNodeLabel: 'Tencent Hunyuan3D job is queued'
                 })
               } catch (err) {
                 await setProcessingState('error', null, {
                   processingSource: 'Tencent Cloud',
                   selectedApi: targetDraft.selectedApi,
                   inputSource: effectiveSourceReference || null,
-                  region: targetDraft.region,
+                  modelVersion: tencentRequestFields.modelVersion,
                   prompt: trimmedPrompt,
-                  error: err.message || 'Tencent Cloud mesh generation failed',
-                  detail: err.message || 'Tencent Cloud mesh generation failed',
-                  currentNodeLabel: 'Tencent Cloud job submission failed',
+                  error: err.message || 'Tencent Hunyuan3D mesh generation failed',
+                  detail: err.message || 'Tencent Hunyuan3D mesh generation failed',
+                  currentNodeLabel: 'Tencent Hunyuan3D job submission failed',
                   jobStatus: 'FAIL'
                 }, {
-                  progressDetail: err.message || 'Tencent Cloud mesh generation failed',
-                  currentNodeLabel: 'Tencent Cloud job submission failed'
+                  progressDetail: err.message || 'Tencent Hunyuan3D mesh generation failed',
+                  currentNodeLabel: 'Tencent Hunyuan3D job submission failed'
                 })
                 pushMeshGenerationFailureNotification(
-                  err.message || 'Tencent Cloud mesh generation failed',
-                  'Tencent Cloud · Hunyuan3D Pro'
+                  err.message || 'Tencent Hunyuan3D mesh generation failed',
+                  'Tencent · Hunyuan3D'
                 )
               }
               return
@@ -3069,7 +3040,7 @@ export default function GraphPage({ project }) {
         const isTripoRuntime = isTripoMeshGenerationApi(runtimeMetadata?.selectedApi)
         const isHitemRuntime = isHitemMeshGenerationApi(runtimeMetadata?.selectedApi)
         const providerName = isTencentRuntime ? 'Tencent Cloud' : isTripoRuntime ? 'Tripo AI' : 'Hitem3D'
-        const notificationSource = isTencentRuntime ? 'Tencent Cloud · Hunyuan3D Pro' : providerName
+        const notificationSource = isTencentRuntime ? 'Tencent · Hunyuan3D' : providerName
 
         if (!targetNode || !(canFetchTencentMeshResult(runtimeMetadata, targetNode.data.status) || canFetchTripoMeshResult(runtimeMetadata, targetNode.data.status) || canFetchHitemMeshResult(runtimeMetadata, targetNode.data.status))) {
           return
@@ -3127,12 +3098,12 @@ export default function GraphPage({ project }) {
 
         await setProcessingState('processing', null, {
           ...runtimeMetadata,
-          detail: isTencentRuntime ? 'Checking Tencent Cloud job result…' : `Checking ${providerName} task result…`,
+          detail: isTencentRuntime ? 'Checking Tencent Hunyuan3D job result…' : `Checking ${providerName} task result…`,
           currentNodeLabel: isTencentRuntime
             ? `Job ${runtimeMetadata.jobId}`
             : `Task ${runtimeMetadata.taskId}`
         }, {
-          progressDetail: isTencentRuntime ? 'Checking Tencent Cloud job result…' : `Checking ${providerName} task result…`,
+          progressDetail: isTencentRuntime ? 'Checking Tencent Hunyuan3D job result…' : `Checking ${providerName} task result…`,
           currentNodeLabel: isTencentRuntime
             ? `Job ${runtimeMetadata.jobId}`
             : `Task ${runtimeMetadata.taskId}`
@@ -3143,7 +3114,7 @@ export default function GraphPage({ project }) {
           const response = isTencentRuntime
             ? await queryTencentMeshGenerationResult(project.id, {
               jobId: runtimeMetadata.jobId,
-              region: runtimeMetadata.region,
+              modelVersion: runtimeMetadata.modelVersion,
               name: meshResultName,
               prompt: runtimeMetadata.prompt || '',
               selectedApi: runtimeMetadata.selectedApi || TENCENT_MESH_GENERATION_API_ID,
@@ -3172,7 +3143,7 @@ export default function GraphPage({ project }) {
             await setProcessingState('processing', processingProgress, {
               ...runtimeMetadata,
               selectedApi: response.selectedApi || runtimeMetadata.selectedApi,
-              region: response.region || runtimeMetadata.region,
+              modelVersion: response.modelVersion || runtimeMetadata.modelVersion,
               jobId: response.jobId || runtimeMetadata.jobId,
               promptId: isTencentRuntime
                 ? (response.jobId || runtimeMetadata.promptId)
@@ -3181,17 +3152,17 @@ export default function GraphPage({ project }) {
               taskId: response.taskId || runtimeMetadata.taskId,
               taskStatus: response.taskStatus || runtimeMetadata.taskStatus,
               detail: isTencentRuntime
-                ? `Tencent Cloud job status: ${response.jobStatus}`
+                ? `Tencent Hunyuan3D job status: ${response.jobStatus}`
                 : `${providerName} task status: ${response.taskStatus}`,
               currentNodeLabel: isTencentRuntime
-                ? (response.jobStatus === 'RUN' ? 'Tencent Cloud job is running' : 'Tencent Cloud job is queued')
+                ? (response.jobStatus === 'RUN' ? 'Tencent Hunyuan3D job is running' : 'Tencent Hunyuan3D job is queued')
                 : `${providerName} task is running`
             }, {
               progressDetail: isTencentRuntime
-                ? `Tencent Cloud job status: ${response.jobStatus}`
+                ? `Tencent Hunyuan3D job status: ${response.jobStatus}`
                 : `${providerName} task status: ${response.taskStatus}`,
               currentNodeLabel: isTencentRuntime
-                ? (response.jobStatus === 'RUN' ? 'Tencent Cloud job is running' : 'Tencent Cloud job is queued')
+                ? (response.jobStatus === 'RUN' ? 'Tencent Hunyuan3D job is running' : 'Tencent Hunyuan3D job is queued')
                 : `${providerName} task is running`
             })
             return
@@ -3204,11 +3175,11 @@ export default function GraphPage({ project }) {
               jobStatus: isTencentRuntime ? 'FAIL' : runtimeMetadata.jobStatus,
               taskStatus: (isTripoRuntime || isHitemRuntime) ? 'failed' : runtimeMetadata.taskStatus,
               detail: failureMessage,
-              currentNodeLabel: isTencentRuntime ? 'Tencent Cloud job failed' : `${providerName} task failed`,
+              currentNodeLabel: isTencentRuntime ? 'Tencent Hunyuan3D job failed' : `${providerName} task failed`,
               error: failureMessage
             }, {
               progressDetail: failureMessage,
-              currentNodeLabel: isTencentRuntime ? 'Tencent Cloud job failed' : `${providerName} task failed`
+              currentNodeLabel: isTencentRuntime ? 'Tencent Hunyuan3D job failed' : `${providerName} task failed`
             })
             pushMeshGenerationFailureNotification(failureMessage, notificationSource)
             return
@@ -3246,11 +3217,11 @@ export default function GraphPage({ project }) {
             jobStatus: isTencentRuntime ? 'FAIL' : runtimeMetadata.jobStatus,
             taskStatus: (isTripoRuntime || isHitemRuntime) ? 'failed' : runtimeMetadata.taskStatus,
             detail: failureMessage,
-            currentNodeLabel: isTencentRuntime ? 'Tencent Cloud result query failed' : `${providerName} result query failed`,
+            currentNodeLabel: isTencentRuntime ? 'Tencent Hunyuan3D result query failed' : `${providerName} result query failed`,
             error: failureMessage
           }, {
             progressDetail: failureMessage,
-            currentNodeLabel: isTencentRuntime ? 'Tencent Cloud result query failed' : `${providerName} result query failed`
+            currentNodeLabel: isTencentRuntime ? 'Tencent Hunyuan3D result query failed' : `${providerName} result query failed`
           })
           pushMeshGenerationFailureNotification(failureMessage, notificationSource)
         }

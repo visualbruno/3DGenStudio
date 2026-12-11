@@ -996,42 +996,28 @@ export default function SettingsModal({ onClose, initialTab = 'apis' }) {
                       <span className="settings-api-name">Tencent Cloud</span>
                     </div>
                     <div className="settings-input-group">
-                      <label className="settings-label">Secret Id</label>
-                      <input
-                        type="text"
-                        className="settings-input"
-                        placeholder="Enter Tencent Cloud Secret Id"
-                        value={localSettings?.apis?.tencentcloud?.secretId || ''}
-                        onChange={e => setLocalSettings(prev => ({
-                          ...prev,
-                          apis: {
-                            ...prev?.apis,
-                            tencentcloud: {
-                              ...prev?.apis?.tencentcloud,
-                              secretId: e.target.value
-                            }
-                          }
-                        }))}
-                      />
-                    </div>
-                    <div className="settings-input-group">
-                      <label className="settings-label">Secret Key</label>
+                      <label className="settings-label">TokenHub API Key</label>
                       <input
                         type="password"
                         className="settings-input"
-                        placeholder="Enter Tencent Cloud Secret Key"
-                        value={localSettings?.apis?.tencentcloud?.secretKey || ''}
-                        onChange={e => setLocalSettings(prev => ({
-                          ...prev,
-                          apis: {
-                            ...prev?.apis,
-                            tencentcloud: {
-                              ...prev?.apis?.tencentcloud,
-                              secretKey: e.target.value
+                        placeholder="Enter Tencent TokenHub API Key"
+                        value={localSettings?.apis?.tencentcloud?.apiKey || ''}
+                        onChange={e => setLocalSettings(prev => {
+                          // Drop the Secret Id / Secret Key of the retired signed API.
+                          // eslint-disable-next-line no-unused-vars
+                          const { secretId, secretKey, ...tencentcloud } = prev?.apis?.tencentcloud || {}
+                          return {
+                            ...prev,
+                            apis: {
+                              ...prev?.apis,
+                              tencentcloud: { ...tencentcloud, apiKey: e.target.value }
                             }
                           }
-                        }))}
+                        })}
                       />
+                      <p className="settings-helper-text">
+                        Hunyuan3D (hy-3d-3.1 / hy-3d-3.6) runs through Tencent TokenHub. Create a key in the TokenHub console (API Key Management) and enable pay-as-you-go for the 3D models.
+                      </p>
                     </div>
                   </div>
 

@@ -6,18 +6,19 @@ comment. Deleting an entry silently reintroduces a published advisory.
 
 ## The `overrides` block
 
-Three transitive packages ship known-vulnerable versions and are pinned by their
+Two transitive packages ship known-vulnerable versions and are pinned by their
 parents, so npm cannot resolve a fixed version on its own. `npm audit fix
---force` "solves" all three by *downgrading the parent* (`@excalidraw/excalidraw`
-→ 0.17.6, `tencentcloud-sdk-nodejs-intl-en` → 3.0.903), which trades an advisory
-for a two-year-old dependency. An override is the cheaper fix in every case.
+--force` "solves" them by *downgrading the parent* (`@excalidraw/excalidraw`
+→ 0.17.6), which trades an advisory for a two-year-old dependency. An override
+is the cheaper fix in every case. (The `tencentcloud-sdk-nodejs-intl-en` → `uuid`
+override went away with the SDK itself: Tencent Hunyuan3D now runs through the
+TokenHub REST API with plain `fetch`.)
 
 | Override | Why it exists | When it can go away |
 | --- | --- | --- |
 | `lodash-es: ^4.18.1` | `chevrotain` pins `lodash-es` at exactly `4.17.21`, which is vulnerable to code injection via `_.template` and prototype pollution in `_.unset`/`_.omit`. The chain is `@excalidraw/excalidraw → @excalidraw/mermaid-to-excalidraw → @mermaid-js/parser → langium → chevrotain`, i.e. only the Boards page's mermaid import. All of chevrotain's deep imports (`lodash-es/assign.js`, …) still exist in 4.18.x. | `chevrotain` > 11.1.0, once langium/mermaid pick it up. |
 | `@excalidraw/excalidraw: { nanoid: ^3.3.18 }` | Excalidraw pins `nanoid` at exactly `3.3.3` (predictable ids for non-integer sizes, infinite loops on negative/zero size). `3.3.18` is the patched 3.x — the same version `vite → postcss` already resolves, so this dedupes rather than adding a copy. | Excalidraw > 0.18.1 with a patched pin. |
 | `@excalidraw/mermaid-to-excalidraw: { nanoid: ^5.1.16 }` | Same advisory, different pin — `4.0.2`. Scoped (not global) on purpose: nanoid 5 is ESM-only, and forcing it globally would break the CJS `postcss` that Vite loads at build time. `mermaid-to-excalidraw` is `type: module` and browser-bundled, so 5.x is safe *there*. | Same as above. |
-| `tencentcloud-sdk-nodejs-intl-en: { uuid: ^11.1.1 }` | The SDK asks for `uuid@^9.0.1`; the fix for the v3/v5/v6 buffer bounds check landed in `11.1.1`. The SDK does `require("uuid").v4`, and 11.x still ships a real CJS entry point (`dist/cjs/index.js`) — do **not** bump this to 14.x, which drops it. | The SDK widening its range past 11. |
 
 After changing any of them:
 

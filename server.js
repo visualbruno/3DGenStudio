@@ -14,7 +14,6 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import si from 'systeminformation';
 import { WebSocket as WsWebSocket } from 'ws';
-import tencentcloudSdk from 'tencentcloud-sdk-nodejs-intl-en';
 import { normalizeVfxDoc } from './vfx/doc.js';
 import { compileVfxGraph } from './vfx/compile.js';
 import {
@@ -384,12 +383,26 @@ const comfyActiveRuns = new Map();
 const comfyPendingCancels = new Map();
 const COMFY_PENDING_CANCEL_TTL_MS = 10 * 60 * 1000;
 const TENCENT_MESH_GENERATION_API_ID = 'tencent_meshgeneration';
-const TENCENT_HUNYUAN_ENDPOINT = 'hunyuan.intl.tencentcloudapi.com';
-const TENCENT_HUNYUAN_VERSION = '2023-09-01';
-const TENCENT_REGIONS = new Set(['ap-singapore', 'eu-frankfurt', 'na-siliconvalley']);
-const TENCENT_MODEL_VERSIONS = new Set(['3.0', '3.1']);
-const TENCENT_GENERATION_TYPES = new Set(['Normal', 'LowPoly', 'Geometry']);
-const TENCENT_POLYGON_TYPES = new Set(['triangle', 'quadrilaterial']);
+// Tencent Hunyuan 3D through TokenHub (Tencent's model-service platform, which
+// replaced the signed hunyuan.intl.tencentcloudapi.com SubmitHunyuanTo3DProJob
+// API). Plain REST + Bearer API key. Docs: tencentcloud.com/document/product/1300/86390
+// (hy-3d-3.6) and /86355 (hy-3d-3.1).
+const TENCENT_TOKENHUB_3D_BASE_URL = 'https://tokenhub-intl.tencentcloudmaas.com/v1/api/3d';
+const TENCENT_DEFAULT_MODEL = 'hy-3d-3.6';
+// Face ranges differ per model; the texture options (tex_res, seam_less,
+// bake_lighting, face_strict_mode, style) exist on hy-3d-3.6 only.
+const TENCENT_MODELS = {
+  'hy-3d-3.6': { faceMin: 1000, faceMax: 2000000, extendedOptions: true },
+  'hy-3d-3.1': { faceMin: 3000, faceMax: 1500000, extendedOptions: false }
+};
+const TENCENT_GENERATION_TYPES = new Set(['Normal', 'Geometry']);
+const TENCENT_TEXTURE_RESOLUTIONS = new Set(['2k', '4k', '8k']);
+const TENCENT_STYLES = new Set(['qinghuaci', 'china_style', 'sculpture', 'cartoon', 'cyberpunk']);
+// TokenHub job states, mapped onto the WAIT/RUN/DONE/FAIL vocabulary the app's
+// runtime state (cards, graph nodes, MCP polling) already speaks.
+const TENCENT_JOB_STATUS_MAP = { queued: 'WAIT', in_progress: 'RUN', completed: 'DONE', failed: 'FAIL' };
+// TokenHub caps image_base64 at 6 MB.
+const TENCENT_IMAGE_MAX_BYTES = 6 * 1024 * 1024;
 const TRIPO_MESH_GENERATION_API_ID = 'tripo_meshgeneration';
 const TRIPO_API_BASE_URL = 'https://openapi.tripo3d.ai/v3';
 const TRIPO_MODEL_VERSIONS = new Set(['v3.0-20250812', 'v3.1-20260211', 'P1-20260311', 'P2-20260801']);
@@ -1754,8 +1767,7 @@ const INITIAL_SCHEMA = {
       },
       openai: { apiKey: '' },
       tencentcloud: {
-        secretId: '',
-        secretKey: '',
+        apiKey: '',
         meshGeneration: {
           models: {
             meshgeneration: {
@@ -3044,12 +3056,11 @@ function getTencentCloudConfig(settings = {}) {
   const providerSettings = settings?.apis?.tencentcloud || {};
 
   return {
-    secretId: String(providerSettings.secretId || '').trim(),
-    secretKey: String(providerSettings.secretKey || '').trim(),
+    apiKey: String(providerSettings.apiKey || '').trim(),
     meshGeneration: {
       models: {
         meshgeneration: {
-          name: providerSettings?.meshGeneration?.models?.meshgeneration?.name || 'Hunyuan3D Pro',
+          name: providerSettings?.meshGeneration?.models?.meshgeneration?.name || 'Hunyuan3D',
           model: providerSettings?.meshGeneration?.models?.meshgeneration?.model || 'meshgeneration'
         }
       }
@@ -3833,114 +3844,134 @@ function normalizeTencentFaceCount(value, fallback = 500000) {
   return Number.isFinite(numericValue) ? Math.round(numericValue) : fallback;
 }
 
+// The TokenHub model id. Cards and graph nodes saved before the TokenHub
+// migration still carry the old Tencent Cloud API versions ('3.0' / '3.1'):
+// '3.1' keeps its model, anything else moves to the current default.
+function normalizeTencentModel(value) {
+  const text = String(value || '').trim();
+  if (TENCENT_MODELS[text]) return text;
+  if (text === '3.1') return 'hy-3d-3.1';
+  return TENCENT_DEFAULT_MODEL;
+}
+
 function normalizeTencentMeshGenerationInput({
   prompt,
   hasImageSource = false,
-  region,
   modelVersion,
   enablePBR,
   faceCount,
   generationType,
-  polygonType
+  faceStrict,
+  textureResolution,
+  seamless,
+  bakeLighting,
+  style
 } = {}) {
   const trimmedPrompt = String(prompt || '').trim();
   const hasPrompt = Boolean(trimmedPrompt);
-  const regionValue = String(region || '').trim();
-  const normalizedRegion = TENCENT_REGIONS.has(regionValue) ? regionValue : null;
-  const normalizedModelVersion = TENCENT_MODEL_VERSIONS.has(String(modelVersion || '').trim())
-    ? String(modelVersion || '').trim()
-    : '3.0';
+  const normalizedModelVersion = normalizeTencentModel(modelVersion);
+  const modelSpec = TENCENT_MODELS[normalizedModelVersion];
+  // Unknown types (including the retired LowPoly) fall back to Normal, as before.
   const normalizedGenerationType = TENCENT_GENERATION_TYPES.has(String(generationType || '').trim())
     ? String(generationType || '').trim()
     : 'Normal';
-  const normalizedPolygonType = TENCENT_POLYGON_TYPES.has(String(polygonType || '').trim())
-    ? String(polygonType || '').trim()
-    : 'triangle';
   const normalizedFaceCount = normalizeTencentFaceCount(faceCount);
-  const normalizedEnablePBR = normalizeTencentBoolean(enablePBR, false);
-
-  if (!normalizedRegion) {
-    throw new Error('Tencent Cloud region must be ap-singapore, eu-frankfurt, or na-siliconvalley');
-  }
+  const isTextured = normalizedGenerationType === 'Normal';
+  const normalizedEnablePBR = isTextured && normalizeTencentBoolean(enablePBR, false);
+  const styleValue = String(style || '').trim();
 
   if (hasPrompt === hasImageSource) {
-    throw new Error('Provide either a prompt or an image input for Tencent Cloud mesh generation');
+    throw new Error('Provide either a prompt or an image input for Tencent Hunyuan3D mesh generation');
   }
 
-  if (normalizedFaceCount < 3000 || normalizedFaceCount > 1500000) {
-    throw new Error('Tencent Cloud FaceCount must be between 3000 and 1500000');
+  if (normalizedFaceCount < modelSpec.faceMin || normalizedFaceCount > modelSpec.faceMax) {
+    throw new Error(`Tencent ${normalizedModelVersion} face count must be between ${modelSpec.faceMin} and ${modelSpec.faceMax}`);
   }
 
-  if (normalizedGenerationType === 'LowPoly' && normalizedModelVersion !== '3.0') {
-    throw new Error('Tencent Cloud LowPoly generation is only available with model 3.0');
+  if (styleValue && !TENCENT_STYLES.has(styleValue)) {
+    throw new Error(`Tencent style must be one of: ${[...TENCENT_STYLES].join(', ')}`);
   }
+
+  // hy-3d-3.6 only. The texture options apply to textured (Normal) jobs, and
+  // the API rejects a style with an image input, so neither is sent where
+  // it does not apply.
+  const extendedOptions = modelSpec.extendedOptions
+    ? {
+      faceStrict: normalizeTencentBoolean(faceStrict, false),
+      textureResolution: isTextured && TENCENT_TEXTURE_RESOLUTIONS.has(String(textureResolution || '').trim())
+        ? String(textureResolution).trim()
+        : (isTextured ? '4k' : null),
+      seamless: isTextured && normalizeTencentBoolean(seamless, false),
+      bakeLighting: isTextured && normalizeTencentBoolean(bakeLighting, false),
+      style: hasPrompt && styleValue ? styleValue : null
+    }
+    : null;
 
   return {
     trimmedPrompt,
-    normalizedRegion,
     normalizedModelVersion,
     normalizedEnablePBR,
     normalizedFaceCount,
     normalizedGenerationType,
-    normalizedPolygonType,
+    extendedOptions,
     hasPrompt,
     hasImageSource
   };
 }
 
-function createTencentCloudClient({ secretId, secretKey, region }) {
-  if (!secretId || !secretKey) {
-    throw new Error('Tencent Cloud Secret Id and Secret Key are required');
+function getTencentTokenHubErrorMessage(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const { error } = payload;
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object') {
+    return String(error.message || error.msg || error.code || '').trim();
   }
-
-  const tencentcloud = tencentcloudSdk?.default || tencentcloudSdk;
-  const { Credential, ClientProfile, HttpProfile, CommonClient } = tencentcloud.common;
-  const HunyuanClient = tencentcloud?.hunyuan?.v20230901?.Client;
-  const credential = new Credential(secretId, secretKey);
-  const httpProfile = new HttpProfile();
-  httpProfile.endpoint = TENCENT_HUNYUAN_ENDPOINT;
-  const clientProfile = new ClientProfile();
-  clientProfile.httpProfile = httpProfile;
-  // Large payload requests (for example ImageBase64) must use the TC3 signature flow.
-  clientProfile.signMethod = 'TC3-HMAC-SHA256';
-
-  if (typeof HunyuanClient === 'function') {
-    return new HunyuanClient(credential, region, clientProfile);
-  }
-
-  return new CommonClient(TENCENT_HUNYUAN_ENDPOINT, TENCENT_HUNYUAN_VERSION, credential, region, clientProfile);
+  return String(payload.message || payload.msg || payload.error_message || '').trim();
 }
 
-async function requestTencentCloud(client, action, params) {
-  return await new Promise((resolve, reject) => {
-    if (typeof client?.[action] === 'function') {
-      client[action](params, (err, response) => {
-        if (err) {
-          reject(err);
-          return;
-        }
+// One TokenHub 3D call (`submit` or `query`). Throws on transport / HTTP
+// errors with the provider's message; a 200 answer is returned as parsed JSON.
+async function requestTencentTokenHub(settings, action, body) {
+  const { apiKey } = getTencentCloudConfig(settings);
+  if (!apiKey) {
+    throw new Error('Tencent TokenHub API key is required (Settings → APIs → Tencent Cloud)');
+  }
 
-        resolve(response || {});
-      });
-      return;
-    }
-
-    client.request(action, params, (err, response) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-
-      resolve(response || {});
-    });
+  const response = await fetch(`${TENCENT_TOKENHUB_3D_BASE_URL}/${action}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(120000)
   });
+
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const message = getTencentTokenHubErrorMessage(payload) || text.slice(0, 300) || response.statusText;
+    throw new Error(`Tencent TokenHub ${action} failed (${response.status}): ${message}`);
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    throw new Error(`Tencent TokenHub ${action} returned an unreadable response`);
+  }
+
+  return payload;
 }
 
 function createTencentDebugPayload(params = {}) {
   const safePayload = { ...params };
 
-  if (typeof safePayload.ImageBase64 === 'string') {
-    safePayload.ImageBase64 = `[base64:${safePayload.ImageBase64.length} chars redacted]`;
+  if (typeof safePayload.image_base64 === 'string') {
+    safePayload.image_base64 = `[base64:${safePayload.image_base64.length} chars redacted]`;
   }
 
   return safePayload;
@@ -3957,133 +3988,120 @@ function createTripoDebugPayload(params = {}) {
   return safePayload;
 }
 
-function getTencentCloudResponsePayload(response) {
-  if (response && typeof response === 'object') {
-    if (response.Response && typeof response.Response === 'object') {
-      return response.Response;
-    }
-
-    return response;
-  }
-
-  return {};
+function mapTencentJobStatus(status) {
+  const text = String(status || '').trim().toLowerCase();
+  if (TENCENT_JOB_STATUS_MAP[text]) return TENCENT_JOB_STATUS_MAP[text];
+  if (/fail|error|cancel|expire/.test(text)) return 'FAIL';
+  // Unknown in-between states keep the job pollable.
+  return text ? 'RUN' : 'WAIT';
 }
 
 async function submitTencentCloudMeshGenerationJob(settings, {
-  region,
-  modelVersion = '3.0',
+  modelVersion = TENCENT_DEFAULT_MODEL,
   prompt = '',
   imageBuffer = null,
   enablePBR = false,
   faceCount = 500000,
   generationType = 'Normal',
-  polygonType = 'triangle'
+  extendedOptions = null
 } = {}) {
-  const providerConfig = getTencentCloudConfig(settings);
-  const client = createTencentCloudClient({
-    secretId: providerConfig.secretId,
-    secretKey: providerConfig.secretKey,
-    region
-  });
   const params = {
-    Model: modelVersion,
-    EnablePBR: Boolean(enablePBR),
-    FaceCount: faceCount,
-    GenerateType: generationType
+    model: modelVersion,
+    generate_type: generationType,
+    face_count: faceCount
   };
 
   if (prompt) {
-    params.Prompt = prompt;
+    params.prompt = prompt;
   }
 
   if (imageBuffer) {
-    params.ImageBase64 = imageBuffer.toString('base64');
+    if (imageBuffer.length > TENCENT_IMAGE_MAX_BYTES) {
+      throw new Error(`Tencent Hunyuan3D accepts input images up to 6 MB (this one is ${(imageBuffer.length / 1048576).toFixed(1)} MB)`);
+    }
+    params.image_base64 = imageBuffer.toString('base64');
   }
 
-  if (generationType === 'LowPoly') {
-    params.PolygonType = polygonType;
+  if (generationType === 'Normal') {
+    params.enable_pbr = Boolean(enablePBR);
   }
 
-  console.log('[TencentCloud][SubmitHunyuanTo3DProJob] request params:', JSON.stringify(createTencentDebugPayload(params), null, 2));
+  if (extendedOptions) {
+    if (extendedOptions.faceStrict) params.face_strict_mode = true;
+    if (extendedOptions.textureResolution) params.tex_res = extendedOptions.textureResolution;
+    if (extendedOptions.seamless) params.seam_less = true;
+    if (extendedOptions.bakeLighting) params.bake_lighting = true;
+    if (extendedOptions.style) params.style = extendedOptions.style;
+  }
 
-  const response = await requestTencentCloud(client, 'SubmitHunyuanTo3DProJob', params);
-  console.log('[TencentCloud][SubmitHunyuanTo3DProJob] raw response:', JSON.stringify(response || {}, null, 2));
-  const payload = getTencentCloudResponsePayload(response);
+  console.log('[TencentTokenHub][submit] request params:', JSON.stringify(createTencentDebugPayload(params), null, 2));
 
-  if (!payload.JobId) {
-    console.error('[TencentCloud][SubmitHunyuanTo3DProJob] missing JobId in payload:', JSON.stringify(payload, null, 2));
-    throw new Error(payload.ErrorMessage || 'Tencent Cloud mesh generation did not return a job id');
+  const payload = await requestTencentTokenHub(settings, 'submit', params);
+  console.log('[TencentTokenHub][submit] response:', JSON.stringify(payload, null, 2));
+
+  if (!payload.id) {
+    throw new Error(getTencentTokenHubErrorMessage(payload) || 'Tencent TokenHub did not return a job id');
+  }
+
+  if (mapTencentJobStatus(payload.status) === 'FAIL') {
+    throw new Error(getTencentTokenHubErrorMessage(payload) || 'Tencent TokenHub rejected the mesh generation job');
   }
 
   return {
-    jobId: String(payload.JobId),
-    requestId: payload.RequestId || null
+    jobId: String(payload.id),
+    requestId: payload.request_id || null
   };
 }
 
-async function queryTencentCloudMeshGenerationJob(settings, { region, jobId } = {}) {
-  const providerConfig = getTencentCloudConfig(settings);
-  const client = createTencentCloudClient({
-    secretId: providerConfig.secretId,
-    secretKey: providerConfig.secretKey,
-    region
+async function queryTencentCloudMeshGenerationJob(settings, { modelVersion, jobId } = {}) {
+  const payload = await requestTencentTokenHub(settings, 'query', {
+    model: normalizeTencentModel(modelVersion),
+    id: String(jobId || '').trim()
   });
-  const response = await requestTencentCloud(client, 'QueryHunyuanTo3DProJob', {
-    JobId: String(jobId || '').trim()
-  });
-  const payload = getTencentCloudResponsePayload(response);
+  const status = mapTencentJobStatus(payload.status);
 
   return {
-    requestId: payload.RequestId || null,
-    status: String(payload.Status || '').trim() || 'WAIT',
-    errorCode: String(payload.ErrorCode || '').trim(),
-    errorMessage: String(payload.ErrorMessage || '').trim(),
-    resultFiles: Array.isArray(payload.ResultFile3Ds) ? payload.ResultFile3Ds : []
+    requestId: payload.request_id || null,
+    status,
+    errorCode: String(payload?.error?.code || '').trim(),
+    errorMessage: getTencentTokenHubErrorMessage(payload),
+    resultFiles: Array.isArray(payload.data) ? payload.data : []
   };
 }
 
+// TokenHub returns `obj` (a zip) and `glb` by default: take the GLB.
 function selectTencentPreferredResultFile(resultFiles = []) {
-  const normalizedFiles = Array.isArray(resultFiles) ? resultFiles.filter(Boolean) : [];
+  const normalizedFiles = Array.isArray(resultFiles) ? resultFiles.filter(entry => entry?.url) : [];
   if (normalizedFiles.length === 0) {
     return null;
   }
 
-  const glbFile = normalizedFiles.find((entry) => String(entry?.Type || '').toUpperCase() === 'GLB');
-  if (glbFile?.Url) {
-    return glbFile;
-  }
-
-  const objFile = normalizedFiles.find((entry) => String(entry?.Type || '').toUpperCase() === 'OBJ');
-  if (objFile?.Url) {
-    return objFile;
-  }
-
-  const firstFileWithUrl = normalizedFiles.find((entry) => entry?.Url);
-  return firstFileWithUrl || normalizedFiles[0];
+  const byType = type => normalizedFiles.find((entry) => String(entry?.type || '').toLowerCase() === type);
+  return byType('glb') || byType('fbx') || byType('obj') || normalizedFiles[0];
 }
 
 async function downloadTencentCloudResultFiles(resultFiles = []) {
   const resultFile = selectTencentPreferredResultFile(resultFiles);
-  if (!resultFile?.Url) {
+  if (!resultFile?.url) {
     return [];
   }
 
-  const response = await fetch(resultFile.Url);
+  const response = await fetch(resultFile.url);
   if (!response.ok) {
-    throw new Error(`Failed to download Tencent Cloud mesh result (${response.status})`);
+    throw new Error(`Failed to download Tencent Hunyuan3D mesh result (${response.status})`);
   }
 
   const contentType = response.headers.get('content-type') || 'application/octet-stream';
   const buffer = Buffer.from(await response.arrayBuffer());
-  const extension = path.extname(getFilenameFromUrl(resultFile.Url, '')).replace('.', '') || getExtensionFromContentType(contentType, 'glb');
-  const filename = getFilenameFromUrl(resultFile.Url, `generated_mesh.${extension}`);
+  const extension = path.extname(getFilenameFromUrl(resultFile.url, '')).replace('.', '') || getExtensionFromContentType(contentType, 'glb');
+  const filename = getFilenameFromUrl(resultFile.url, `generated_mesh.${extension}`);
 
   return [{
     buffer,
     contentType,
     filename,
-    previewImageUrl: resultFile.PreviewImageUrl || '',
-    resultType: resultFile.Type || ''
+    previewImageUrl: resultFile.preview_image_url || '',
+    resultType: resultFile.type || ''
   }];
 }
 
@@ -4259,18 +4277,18 @@ async function saveGeneratedMeshAssets({
 
 function getTencentJobRuntimeLabel(jobStatus = 'WAIT') {
   if (jobStatus === 'RUN') {
-    return 'Tencent Cloud job is running';
+    return 'Tencent Hunyuan3D job is running';
   }
 
   if (jobStatus === 'WAIT') {
-    return 'Tencent Cloud job is queued';
+    return 'Tencent Hunyuan3D job is queued';
   }
 
   if (jobStatus === 'DONE') {
-    return 'Tencent Cloud job finished';
+    return 'Tencent Hunyuan3D job finished';
   }
 
-  return 'Tencent Cloud job failed';
+  return 'Tencent Hunyuan3D job failed';
 }
 
 function getNestedValue(value, pathExpression = '') {
@@ -5627,12 +5645,15 @@ app.post('/api/meshes/generate', async (req, res) => {
       name,
       imageSource,
       cardId,
-      region,
       modelVersion,
       enablePBR,
       faceCount,
       generationType,
-      polygonType,
+      faceStrict,
+      textureResolution,
+      seamless,
+      bakeLighting,
+      style,
       parentAssetId,
       imageViews
     } = req.body;
@@ -5719,45 +5740,51 @@ app.post('/api/meshes/generate', async (req, res) => {
       const validatedInput = normalizeTencentMeshGenerationInput({
         prompt: trimmedPrompt,
         hasImageSource: Boolean(resolvedSource),
-        region,
         modelVersion,
         enablePBR,
         faceCount,
         generationType,
-        polygonType
+        faceStrict,
+        textureResolution,
+        seamless,
+        bakeLighting,
+        style
       });
       // The bytes may live on the shared server, so read them through dataStore.
       const sourceBuffer = resolvedSource ? await readAssetBytes(resolvedSource.inputFilePath) : null;
+      // `source` / `provider` stay 'Tencent Cloud': cards, graph nodes and the
+      // restart-preservation list recognise a Tencent runtime state by it.
+      const tencentJobSettings = {
+        selectedApi,
+        modelVersion: validatedInput.normalizedModelVersion,
+        generationType: validatedInput.normalizedGenerationType,
+        enablePBR: validatedInput.normalizedEnablePBR,
+        faceCount: validatedInput.normalizedFaceCount,
+        ...(validatedInput.extendedOptions || {}),
+        inputSource: effectiveImageSource || null
+      };
 
       await updateCardProcessingSnapshot(processingProjectId, processingCardId, {
         columnName: 'Mesh Gen',
         name: processingCardName,
         status: 'processing',
         progressPercent: null,
-        detail: 'Submitting Tencent Cloud mesh generation job',
-        currentNodeLabel: 'Waiting for Tencent Cloud job id',
+        detail: 'Submitting Tencent Hunyuan3D mesh generation job',
+        currentNodeLabel: 'Waiting for Tencent Hunyuan3D job id',
         source: 'Tencent Cloud',
         operationType: 'mesh-generation',
         startedAt: processingStartedAt,
-        selectedApi,
-        region: validatedInput.normalizedRegion,
-        modelVersion: validatedInput.normalizedModelVersion,
-        generationType: validatedInput.normalizedGenerationType,
-        polygonType: validatedInput.normalizedGenerationType === 'LowPoly' ? validatedInput.normalizedPolygonType : null,
-        enablePBR: validatedInput.normalizedEnablePBR,
-        faceCount: validatedInput.normalizedFaceCount,
-        inputSource: effectiveImageSource || null
+        ...tencentJobSettings
       });
 
       const submittedJob = await submitTencentCloudMeshGenerationJob(settings, {
-        region: validatedInput.normalizedRegion,
         modelVersion: validatedInput.normalizedModelVersion,
         prompt: validatedInput.hasPrompt ? validatedInput.trimmedPrompt : '',
         imageBuffer: sourceBuffer,
         enablePBR: validatedInput.normalizedEnablePBR,
         faceCount: validatedInput.normalizedFaceCount,
         generationType: validatedInput.normalizedGenerationType,
-        polygonType: validatedInput.normalizedPolygonType
+        extendedOptions: validatedInput.extendedOptions
       });
 
       await updateCardProcessingSnapshot(processingProjectId, processingCardId, {
@@ -5765,22 +5792,15 @@ app.post('/api/meshes/generate', async (req, res) => {
         name: processingCardName,
         status: 'processing',
         progressPercent: null,
-        detail: 'Tencent Cloud job submitted. Use GET RESULT to refresh status.',
+        detail: 'Tencent Hunyuan3D job submitted. Use GET RESULT to refresh status.',
         currentNodeLabel: getTencentJobRuntimeLabel('WAIT'),
         source: 'Tencent Cloud',
         operationType: 'mesh-generation',
         startedAt: processingStartedAt,
         promptId: submittedJob.jobId,
-        selectedApi,
-        region: validatedInput.normalizedRegion,
-        modelVersion: validatedInput.normalizedModelVersion,
-        generationType: validatedInput.normalizedGenerationType,
-        polygonType: validatedInput.normalizedGenerationType === 'LowPoly' ? validatedInput.normalizedPolygonType : null,
-        enablePBR: validatedInput.normalizedEnablePBR,
-        faceCount: validatedInput.normalizedFaceCount,
+        ...tencentJobSettings,
         jobId: submittedJob.jobId,
-        jobStatus: 'WAIT',
-        inputSource: effectiveImageSource || null
+        jobStatus: 'WAIT'
       });
 
       return res.status(202).json({
@@ -5789,7 +5809,7 @@ app.post('/api/meshes/generate', async (req, res) => {
         selectedApi,
         jobId: submittedJob.jobId,
         requestId: submittedJob.requestId,
-        region: validatedInput.normalizedRegion,
+        modelVersion: validatedInput.normalizedModelVersion,
         name: trimmedName,
         cardId: processingCardId
       });
@@ -6093,38 +6113,36 @@ app.post('/api/meshes/generate', async (req, res) => {
 
 app.post('/api/meshes/generate/tencent/result', async (req, res) => {
   try {
-    const { projectId, jobId, region, name, prompt = '', cardId = null, selectedApi = TENCENT_MESH_GENERATION_API_ID, parentAssetId = null } = req.body;
+    const { projectId, jobId, name, prompt = '', cardId = null, selectedApi = TENCENT_MESH_GENERATION_API_ID, parentAssetId = null } = req.body;
     const detachedAsset = String(req.body.detachedAsset || '').toLowerCase() === 'true';
     const trimmedName = String(name || '').trim();
+    // The TokenHub query names the model the job was submitted with.
+    const modelVersion = normalizeTencentModel(req.body.modelVersion || req.body.model);
 
-    if (!projectId || !jobId || !region || !trimmedName) {
-      return res.status(400).json({ error: 'projectId, jobId, region and name are required' });
-    }
-
-    const normalizedRegion = TENCENT_REGIONS.has(String(region || '').trim()) ? String(region || '').trim() : null;
-    if (!normalizedRegion) {
-      return res.status(400).json({ error: 'Invalid Tencent Cloud region' });
+    if (!projectId || !jobId || !trimmedName) {
+      return res.status(400).json({ error: 'projectId, jobId and name are required' });
     }
 
     const settings = await getSettings();
     const jobResult = await queryTencentCloudMeshGenerationJob(settings, {
-      region: normalizedRegion,
+      modelVersion,
       jobId
     });
 
     if (jobResult.status === 'FAIL') {
+      const failure = jobResult.errorMessage || jobResult.errorCode || 'Tencent Hunyuan3D mesh generation failed';
       if (projectId && cardId) {
         await updateCardProcessingSnapshot(Number(projectId), cardId, {
           columnName: 'Mesh Gen',
           name: trimmedName,
           status: 'error',
           progressPercent: null,
-          detail: jobResult.errorMessage || jobResult.errorCode || 'Tencent Cloud mesh generation failed',
+          detail: failure,
           currentNodeLabel: getTencentJobRuntimeLabel('FAIL'),
           source: 'Tencent Cloud',
           operationType: 'mesh-generation',
           selectedApi,
-          region: normalizedRegion,
+          modelVersion,
           promptId: String(jobId),
           jobId: String(jobId),
           jobStatus: 'FAIL'
@@ -6136,9 +6154,9 @@ app.post('/api/meshes/generate/tencent/result', async (req, res) => {
         provider: 'Tencent Cloud',
         selectedApi,
         jobId: String(jobId),
-        region: normalizedRegion,
+        modelVersion,
         requestId: jobResult.requestId,
-        error: jobResult.errorMessage || jobResult.errorCode || 'Tencent Cloud mesh generation failed'
+        error: failure
       });
     }
 
@@ -6149,12 +6167,12 @@ app.post('/api/meshes/generate/tencent/result', async (req, res) => {
           name: trimmedName,
           status: 'processing',
           progressPercent: null,
-          detail: `Tencent Cloud job status: ${jobResult.status}`,
+          detail: `Tencent Hunyuan3D job status: ${jobResult.status}`,
           currentNodeLabel: getTencentJobRuntimeLabel(jobResult.status),
           source: 'Tencent Cloud',
           operationType: 'mesh-generation',
           selectedApi,
-          region: normalizedRegion,
+          modelVersion,
           promptId: String(jobId),
           jobId: String(jobId),
           jobStatus: jobResult.status
@@ -6166,20 +6184,16 @@ app.post('/api/meshes/generate/tencent/result', async (req, res) => {
         provider: 'Tencent Cloud',
         selectedApi,
         jobId: String(jobId),
-        region: normalizedRegion,
+        modelVersion,
         requestId: jobResult.requestId,
         jobStatus: jobResult.status,
         canFetchResult: true
       });
     }
 
-    if (jobResult.status !== 'DONE') {
-      return res.status(500).json({ error: `Unsupported Tencent Cloud job status: ${jobResult.status}` });
-    }
-
     const downloadedFiles = await downloadTencentCloudResultFiles(jobResult.resultFiles);
     if (downloadedFiles.length === 0) {
-      throw new Error('Tencent Cloud job finished but no mesh result files were returned');
+      throw new Error('Tencent Hunyuan3D job finished but no mesh result files were returned');
     }
 
     const savedAssets = await saveGeneratedMeshAssets({
@@ -6189,7 +6203,7 @@ app.post('/api/meshes/generate/tencent/result', async (req, res) => {
       provider: 'Tencent Cloud',
       prompt: String(prompt || '').trim(),
       metadata: {
-        region: normalizedRegion,
+        modelVersion,
         selectedApi,
         jobId: String(jobId)
       },
@@ -6209,14 +6223,14 @@ app.post('/api/meshes/generate/tencent/result', async (req, res) => {
       provider: 'Tencent Cloud',
       selectedApi,
       jobId: String(jobId),
-      region: normalizedRegion,
+      modelVersion,
       requestId: jobResult.requestId,
       jobStatus: 'DONE',
       assets: savedAssets
     });
   } catch (err) {
-    console.error('Tencent Cloud mesh generation result query failed:', err);
-    return res.status(500).json({ error: err.message || 'Failed to query Tencent Cloud mesh generation result' });
+    console.error('Tencent Hunyuan3D mesh generation result query failed:', err);
+    return res.status(500).json({ error: err.message || 'Failed to query Tencent Hunyuan3D mesh generation result' });
   }
 });
 

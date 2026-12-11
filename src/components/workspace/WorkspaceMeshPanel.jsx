@@ -20,6 +20,7 @@ import { createWorkflowInputNoneValue } from '../../utils/workflowFileInputs'
 import { addWorkspaceHistory, fetchComfyWorkflows, submitCloudMeshGeneration, uploadAssetThumbnail } from '../../utils/workspaceApi'
 import {
   CLOUD_MESH_DEFAULTS,
+  CLOUD_MESH_MODELS,
   buildCloudMeshRequest,
   cloudMeshModelsForTab,
   cloudMeshValue,
@@ -80,7 +81,12 @@ function readSettings() {
       ...parsed,
       workflowIds: { ...DEFAULT_SETTINGS.workflowIds, ...(parsed.workflowIds || {}) },
       cloud: Object.fromEntries(Object.entries(CLOUD_MESH_DEFAULTS)
-        .map(([id, defaults]) => [id, { ...defaults, ...(parsed.cloud?.[id] || {}) }]))
+        .map(([id, defaults]) => {
+          const model = CLOUD_MESH_MODELS.find(entry => entry.id === id)
+          const options = { ...defaults, ...(parsed.cloud?.[id] || {}) }
+          // Saved options can predate a provider change (Tencent '3.0' → hy-3d-*).
+          return [id, model ? normalizeCloudOptions(model, options) : options]
+        }))
     }
   } catch {
     return DEFAULT_SETTINGS

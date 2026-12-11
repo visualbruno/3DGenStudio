@@ -16,6 +16,7 @@ import AssetSelectorModal from '../components/AssetSelectorModal';
 import { assetUrl } from '../config'
 import KanbanImageCard from '../components/kanban/KanbanImageCard'
 import MeshGenApiOptions from '../components/kanban/MeshGenApiOptions'
+import { buildTencentMeshRequestFields, normalizeTencentModel } from '../utils/tencentMesh'
 import ComfyTextButton from '../components/comfy/ComfyTextButton'
 import {
   DEFAULT_ATTRIBUTE_TYPE_ID,
@@ -23,12 +24,8 @@ import {
   HITEM_MESH_GENERATION_API_ID,
   IMAGE_API_LIST,
   IMAGE_CARD_COLUMNS,
-  TENCENT_GENERATION_TYPE_OPTIONS,
   TENCENT_MESH_API_OPTION,
   TENCENT_MESH_GENERATION_API_ID,
-  TENCENT_MODEL_VERSION_OPTIONS,
-  TENCENT_POLYGON_TYPE_OPTIONS,
-  TENCENT_REGION_OPTIONS,
   TRIPO_GEOMETRY_QUALITY_OPTIONS,
   TRIPO_MESH_API_OPTION,
   TRIPO_MESH_GENERATION_API_ID,
@@ -1413,12 +1410,7 @@ export default function KanbanPage() {
           selectedApi: draft.selectedApi,
           prompt,
           cardId,
-          region: draft.region,
-          modelVersion: draft.modelVersion,
-          enablePBR: draft.enablePBR,
-          faceCount: Number(draft.faceCount) || 500000,
-          generationType: draft.generationType,
-          polygonType: draft.generationType === 'LowPoly' ? draft.polygonType : undefined
+          ...buildTencentMeshRequestFields(draft)
         })
 
         setImageEditProgressByCardId(prev => ({
@@ -1426,25 +1418,23 @@ export default function KanbanPage() {
           [cardId]: {
             status: 'processing',
             source: queuedJob.provider || 'Tencent Cloud',
-            detail: 'Tencent Cloud job submitted. Use GET RESULT to refresh status.',
-            currentNodeLabel: 'Tencent Cloud job is queued',
+            detail: 'Tencent Hunyuan3D job submitted. Use GET RESULT to refresh status.',
+            currentNodeLabel: 'Tencent Hunyuan3D job is queued',
             jobStatus: 'WAIT',
             jobId: queuedJob.jobId,
             promptId: queuedJob.jobId,
-            region: queuedJob.region || draft.region,
             selectedApi: queuedJob.selectedApi || draft.selectedApi,
             name,
             prompt,
-            modelVersion: draft.modelVersion,
+            modelVersion: queuedJob.modelVersion || normalizeTencentModel(draft.modelVersion),
             generationType: draft.generationType,
-            polygonType: draft.polygonType,
             enablePBR: draft.enablePBR,
             faceCount: Number(draft.faceCount) || 500000
           }
         }))
 
         await refreshProjectAssets()
-        showStatusMessage('Tencent Cloud mesh job submitted.', 'info')
+        showStatusMessage('Tencent Hunyuan3D mesh job submitted.', 'info')
         return
       }
 
@@ -1544,12 +1534,9 @@ export default function KanbanPage() {
       if (field === 'selectedApi') {
         nextDraft.modelVersion = isTripoMeshGenerationApi(value)
           ? (TRIPO_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : 'v3.1-20260211')
-          : (TENCENT_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : '3.0')
+          : normalizeTencentModel(nextDraft.modelVersion)
       }
 
-      if (field === 'generationType' && value !== 'LowPoly') {
-        nextDraft.polygonType = 'triangle'
-      }
 
       if (field === 'hitemModel') {
         const resolutionOptions = getHitemResolutionOptions(value)
@@ -2136,12 +2123,9 @@ export default function KanbanPage() {
 
         nextDraft.modelVersion = isTripoMeshGenerationApi(value)
           ? (TRIPO_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : 'v3.1-20260211')
-          : (TENCENT_MODEL_VERSION_OPTIONS.includes(nextDraft.modelVersion) ? nextDraft.modelVersion : '3.0')
+          : normalizeTencentModel(nextDraft.modelVersion)
       }
 
-      if (field === 'generationType' && value !== 'LowPoly') {
-        nextDraft.polygonType = 'triangle'
-      }
 
       if (field === 'hitemModel') {
         const resolutionOptions = getHitemResolutionOptions(value)
@@ -2231,7 +2215,7 @@ export default function KanbanPage() {
     }
 
     const providerName = isTencentRuntime ? 'Tencent Cloud' : isTripoRuntime ? 'Tripo AI' : 'Hitem3D'
-    const notificationSource = isTencentRuntime ? 'Tencent Cloud · Hunyuan3D Pro' : providerName
+    const notificationSource = isTencentRuntime ? 'Tencent · Hunyuan3D' : providerName
 
     // Track every mesh item (roots and their versions/children) so the focus
     // logic can detect a newly generated child mesh, not just new root meshes.
@@ -2244,7 +2228,7 @@ export default function KanbanPage() {
         ...prev,
         [card.id]: {
           ...runtimeState,
-          detail: isTencentRuntime ? 'Checking Tencent Cloud job result…' : `Checking ${providerName} task result…`,
+          detail: isTencentRuntime ? 'Checking Tencent Hunyuan3D job result…' : `Checking ${providerName} task result…`,
           currentNodeLabel: isTencentRuntime ? `Job ${runtimeState.jobId}` : `Task ${runtimeState.taskId}`
         }
       }))
@@ -2252,7 +2236,7 @@ export default function KanbanPage() {
       const response = isTencentRuntime
         ? await queryTencentMeshGenerationResult(projectId, {
           jobId: runtimeState.jobId,
-          region: runtimeState.region,
+          modelVersion: runtimeState.modelVersion,
           name: runtimeState.name || card.primaryDisplayAsset?.name || 'Generated Mesh',
           prompt: runtimeState.prompt || '',
           cardId: card.id,
@@ -2281,16 +2265,16 @@ export default function KanbanPage() {
             ...runtimeState,
             status: 'processing',
             source: response.provider || providerName,
-            detail: isTencentRuntime ? `Tencent Cloud job status: ${response.jobStatus}` : `${providerName} task status: ${response.taskStatus}`,
+            detail: isTencentRuntime ? `Tencent Hunyuan3D job status: ${response.jobStatus}` : `${providerName} task status: ${response.taskStatus}`,
             currentNodeLabel: isTencentRuntime
-              ? (response.jobStatus === 'RUN' ? 'Tencent Cloud job is running' : 'Tencent Cloud job is queued')
+              ? (response.jobStatus === 'RUN' ? 'Tencent Hunyuan3D job is running' : 'Tencent Hunyuan3D job is queued')
               : `${providerName} task is running`,
             jobStatus: response.jobStatus || runtimeState.jobStatus,
             jobId: response.jobId || runtimeState.jobId,
             promptId: isTencentRuntime
               ? (response.jobId || runtimeState.promptId)
               : (response.taskId || runtimeState.promptId),
-            region: response.region || runtimeState.region,
+            modelVersion: response.modelVersion || runtimeState.modelVersion,
             taskStatus: response.taskStatus || runtimeState.taskStatus,
             taskId: response.taskId || runtimeState.taskId,
             selectedApi: response.selectedApi || runtimeState.selectedApi,
@@ -2309,7 +2293,7 @@ export default function KanbanPage() {
             ...runtimeState,
             status: 'error',
             detail: failureMessage,
-            currentNodeLabel: isTencentRuntime ? 'Tencent Cloud job failed' : `${providerName} task failed`,
+            currentNodeLabel: isTencentRuntime ? 'Tencent Hunyuan3D job failed' : `${providerName} task failed`,
             jobStatus: isTencentRuntime ? 'FAIL' : runtimeState.jobStatus,
             taskStatus: (isTripoRuntime || isHitemRuntime) ? 'failed' : runtimeState.taskStatus
           }
@@ -2425,7 +2409,7 @@ export default function KanbanPage() {
             }
 
             if (hasPrompt === hasImageSource) {
-              showStatusMessage('Provide either a prompt or an image source for Tencent Cloud mesh generation.', 'error')
+              showStatusMessage('Provide either a prompt or an image source for Tencent Hunyuan3D mesh generation.', 'error')
               return
             }
 
@@ -2435,12 +2419,7 @@ export default function KanbanPage() {
               selectedApi: imageEditDraft.selectedApi,
               prompt,
               cardId: card.id,
-              region: imageEditDraft.region,
-              modelVersion: imageEditDraft.modelVersion,
-              enablePBR: imageEditDraft.enablePBR,
-              faceCount: Number(imageEditDraft.faceCount) || 500000,
-              generationType: imageEditDraft.generationType,
-              polygonType: imageEditDraft.generationType === 'LowPoly' ? imageEditDraft.polygonType : undefined
+              ...buildTencentMeshRequestFields(imageEditDraft)
             })
 
             keepRuntimeState = true
@@ -2449,18 +2428,16 @@ export default function KanbanPage() {
               [card.id]: {
                 status: 'processing',
                 source: queuedJob.provider || 'Tencent Cloud',
-                detail: 'Tencent Cloud job submitted. Use GET RESULT to refresh status.',
-                currentNodeLabel: 'Tencent Cloud job is queued',
+                detail: 'Tencent Hunyuan3D job submitted. Use GET RESULT to refresh status.',
+                currentNodeLabel: 'Tencent Hunyuan3D job is queued',
                 jobStatus: 'WAIT',
                 jobId: queuedJob.jobId,
                 promptId: queuedJob.jobId,
-                region: queuedJob.region || imageEditDraft.region,
                 selectedApi: queuedJob.selectedApi || imageEditDraft.selectedApi,
                 name,
                 prompt,
-                modelVersion: imageEditDraft.modelVersion,
+                modelVersion: queuedJob.modelVersion || normalizeTencentModel(imageEditDraft.modelVersion),
                 generationType: imageEditDraft.generationType,
-                polygonType: imageEditDraft.polygonType,
                 enablePBR: imageEditDraft.enablePBR,
                 faceCount: Number(imageEditDraft.faceCount) || 500000
               }
@@ -2468,7 +2445,7 @@ export default function KanbanPage() {
 
             await refreshProjectAssets()
             setImageEditDraft(null)
-            showStatusMessage('Tencent Cloud mesh job submitted.', 'info')
+            showStatusMessage('Tencent Hunyuan3D mesh job submitted.', 'info')
             return
           }
 
@@ -3020,7 +2997,7 @@ export default function KanbanPage() {
             'Mesh generation failed',
             failureMessage,
             isTencentMeshGenerationApi(imageEditDraft?.selectedApi)
-              ? 'Tencent Cloud · Hunyuan3D Pro'
+              ? 'Tencent · Hunyuan3D'
               : isTripoMeshGenerationApi(imageEditDraft?.selectedApi)
                 ? 'Tripo AI'
                 : meshGenerationApis.find(api => api.id === imageEditDraft?.selectedApi)?.name || 'Mesh generation API'

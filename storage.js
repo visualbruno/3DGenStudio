@@ -243,12 +243,11 @@ export const DEFAULT_SETTINGS = {
         }
       },
     tencentcloud: {
-      secretId: '',
-      secretKey: '',
+      apiKey: '',
       meshGeneration: {
         models: {
           meshgeneration: {
-            name: 'Hunyuan3D Pro',
+            name: 'Hunyuan3D',
             model: 'meshgeneration'
           }
         }
