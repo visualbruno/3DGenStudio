@@ -333,6 +333,7 @@ const ACTION_DESCRIPTORS = {
       number('padding_texels', 'Padding (texels)', 4, 'Inter-island padding at the atlas resolution', { min: 0, max: 64, step: 1 }),
       toggle('pack_shapes', 'Pack by shape', true, 'Pack islands by their real outline so they nest into each other (~10-15% more texels per island). Off = bounding boxes, faster'),
       toggle('fill_space', 'Fill space', false, 'Let smaller islands grow (up to 2x) into the space the biggest leave free. Texel density then differs between islands; slower'),
+      toggle('diagonal_islands', 'Allow diagonal islands', false, 'Let a long island that spans the atlas (a staff, a spear, a belt) lie diagonally when that lets every island grow. Off = every island stays straight (needs Pack by shape)'),
       // Topology repair
       toggle('weld', 'Proximity weld', true, 'Weld coincident verts before unwrapping (stitches shattered shells)'),
       number('weld_tol_frac', 'Weld tolerance', 0.1, 'As a fraction of median edge length', { min: 0, max: 1, step: 0.01 }),

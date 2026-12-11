@@ -100,6 +100,9 @@ def _add_unwrap_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fill-space", action="store_true", dest="fill_space",
                    help="let smaller islands grow (up to 2x) into free atlas "
                         "space; texel density then differs between islands")
+    p.add_argument("--diagonal", action="store_true", dest="diagonal_islands",
+                   help="let a long island that spans the atlas lie at 45 "
+                        "degrees when that scales every island up")
     p.add_argument("--quiet", action="store_true", help="suppress progress output")
 
 
@@ -137,6 +140,7 @@ def _cmd_unwrap(args: argparse.Namespace) -> int:
         padding_texels=args.padding_texels,
         pack_shapes=args.pack_shapes,
         fill_space=args.fill_space,
+        diagonal_islands=args.diagonal_islands,
         weld=args.weld,
         weld_tol_frac=args.weld_tol_frac,
         normal_smooth_deg=args.normal_smooth_deg,

@@ -209,6 +209,10 @@ export default function AutoUvToolsPanel({
         <ToggleField label="Fill space" value={o.fill_space}
           onChange={v => setOption('fill_space', v)} disabled={fieldsDisabled || !o.pack_shapes}
           hint="Let smaller islands grow (up to 2x) into the space the biggest leave free. Texel density then differs between islands; slower" />
+        <ToggleField label="Allow diagonal islands" value={o.diagonal_islands}
+          onChange={v => setOption('diagonal_islands', v)}
+          disabled={fieldsDisabled || !o.pack_shapes || (o.orient_up && o.orient_up !== 'off')}
+          hint="Let a long island that spans the atlas (a staff, a spear, a belt) lie diagonally when that lets every island grow. Off = every island stays straight. Not with World up, which keeps islands unrotated" />
         <ToggleField label="Stack repeats" value={o.stack_repeats}
           onChange={v => setOption('stack_repeats', v)} disabled={fieldsDisabled}
           hint="Rigid copies and rotational repeats share their master's UVs. Stacked copies cannot be painted differently" />

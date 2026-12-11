@@ -42,6 +42,7 @@ const AUTO_UV_OPTIONS = {
   padding_texels: z.number().int().min(0).max(64).default(4).describe('Inter-island padding in texels.'),
   pack_shapes: z.boolean().default(true).describe("Pack islands by their real outline so they nest into each other's notches (~10-15% more texels per island than box packing, a few seconds more). false = box packing."),
   fill_space: z.boolean().default(false).describe('Let smaller islands grow (up to 2x) into the space the biggest leave free: better texture use, but texel density then differs between islands. Slower.'),
+  diagonal_islands: z.boolean().default(false).describe('Let a long island that spans the atlas (a staff, a spear, a belt) lie diagonally when that lets every island scale up. Needs pack_shapes; false = every island stays axis-aligned.'),
   // topology repair
   weld: z.boolean().default(true).describe('Proximity-weld coincident verts before unwrapping (stitches shattered shells).'),
   weld_tol_frac: z.number().min(0).max(1).default(0.1).describe('Weld tolerance as a fraction of median edge length.'),

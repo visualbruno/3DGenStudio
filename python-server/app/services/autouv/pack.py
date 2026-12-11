@@ -458,12 +458,14 @@ def _fill_space(shapes, s0, placed, turns, n, pad):
 
 
 def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
-                fill_space=False, lo_hint=None):
-    """Pack islands by their outline. Returns (packed, scales) or None.
+                fill_space=False, lo_hint=None, diagonal=False):
+    """Pack islands by their outline. Returns (packed, scales, n_diagonal) or None.
 
     ``scales[i]`` is island i's final UV units per island unit (all equal
     unless ``fill_space``). ``lo_hint`` is a scale, in the same units, known to
-    fit roughly (the box packer's): it starts the search.
+    fit roughly (the box packer's): it starts the search. ``diagonal`` lets a
+    long island that spans the atlas lie at 45 degrees (``n_diagonal`` says how
+    many did); off, every island stays axis-aligned.
     """
     n = int(min(_SEARCH, resolution))
     cell = resolution / float(n)                       # texels per grid pixel
@@ -480,7 +482,7 @@ def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
     # every island they cost coverage (a greedy early diagonal crowds the rest
     # out: anime girl 53.3% -> 51.6%), so pack straight first and keep the
     # diagonal layout only if it scales higher.
-    if len(turns) > 1:
+    if diagonal and len(turns) > 1:
         s0 = found[0]
         spans = [sh for sh in shapes
                  if sh.long and np.ptp(sh.turns[0], axis=0).max() * s0 >= _DIAG_SPAN * n]
@@ -504,7 +506,7 @@ def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
     lo = allp.min(axis=0)
     f = (1.0 - 2.0 * margin) / max(float((allp.max(axis=0) - lo).max()), 1e-12)
     packed = [(p - lo) * f + margin for p in placed]
-    return packed, s0 * weights * f
+    return packed, s0 * weights * f, sum(sh.diagonal for sh in shapes)
 
 
 _GAIN_TOL = 2e-3          # see pack(): rounding, not a real loss
@@ -516,7 +518,7 @@ def _box_fill(packed):
 
 
 def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
-         shapes=True, fill_space=False):
+         shapes=True, fill_space=False, diagonal=False):
     """Pack a list of (V,2) islands into ``[0,1]^2``.
 
     ``faces`` (one (F,3) array of local vertex ids per island) enables the
@@ -527,10 +529,11 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
     of the square covered by island bounding boxes (the triangles cover less:
     see ``metrics.uv_coverage``); ``info`` says which packer ran and how much
     texel scale the shape packer won over boxes (``scale_gain``; with
-    ``fill_space`` the smallest and biggest per-island gain).
+    ``fill_space`` the smallest and biggest per-island gain) and how many
+    islands ``diagonal`` laid at 45 degrees.
     """
     boxed, box_fill = pack_boxes(islands, resolution, padding_texels, rotate)
-    info = {"method": "boxes", "scale_gain": 1.0, "scale_gain_max": 1.0}
+    info = {"method": "boxes", "scale_gain": 1.0, "scale_gain_max": 1.0, "diagonal_islands": 0}
     if not islands or not shapes or faces is None or len(islands) > _MAX_SHAPE_ISLANDS:
         return boxed, box_fill, info
 
@@ -538,10 +541,10 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
     big = int(np.argmax([np.ptp(uv, axis=0).max() for uv in islands]))
     box_scale = float(np.ptp(boxed[big], axis=0).max() / max(np.ptp(islands[big], axis=0).max(), 1e-30))
     result = pack_shapes(islands, faces, resolution, padding_texels, rotate,
-                         fill_space=fill_space, lo_hint=box_scale)
+                         fill_space=fill_space, lo_hint=box_scale, diagonal=diagonal)
     if result is None:
         return boxed, box_fill, info
-    packed, scales = result
+    packed, scales, n_diag = result
     gain = scales / box_scale
     if gain.min() < 1.0 - _GAIN_TOL:
         # never ship worse than boxes. The tolerance matters: when one island
@@ -551,5 +554,6 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
         # whole layout away, fill_space growth included (a staff: every other
         # island 1.6x bigger, discarded; coverage stayed at 32%).
         return boxed, box_fill, info
-    info = {"method": "shapes", "scale_gain": float(gain.min()), "scale_gain_max": float(gain.max())}
+    info = {"method": "shapes", "scale_gain": float(gain.min()), "scale_gain_max": float(gain.max()),
+            "diagonal_islands": int(n_diag)}
     return packed, _box_fill(packed), info

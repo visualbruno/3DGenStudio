@@ -381,6 +381,7 @@ def unwrap(
     padding_texels: int = 4,
     pack_shapes: bool = True,
     fill_space: bool = False,
+    diagonal_islands: bool = False,
     method: str = "auto",
     arap_iters: int = 4,
     weld: bool = True,
@@ -856,6 +857,7 @@ def unwrap(
     packed, fill, pack_info = _pack.pack(
         islands, island_faces, resolution=resolution, padding_texels=padding_texels,
         rotate=up_axis is None, shapes=pack_shapes, fill_space=fill_space,
+        diagonal=diagonal_islands,
     )
     t_pack = time.time()
     if verbose:
@@ -974,6 +976,8 @@ def unwrap(
         "pack_scale_gain": round(float(pack_info["scale_gain"]), 4),
         "pack_scale_gain_max": round(float(pack_info["scale_gain_max"]), 4),
         "fill_space": bool(fill_space),
+        # long islands the shape packer laid at 45 degrees (diagonal_islands)
+        "diagonal_islands": int(pack_info.get("diagonal_islands", 0)),
         "flipped_triangles": total_flips,
         "mean_angle_distortion": float(np.average(
             angle_ds, weights=island_area3d)),

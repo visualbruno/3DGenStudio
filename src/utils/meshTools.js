@@ -147,6 +147,7 @@ export const DEFAULT_AUTO_UV_OPTIONS = {
   padding_texels: 4,
   pack_shapes: true,
   fill_space: false,
+  diagonal_islands: false,
   weld: true,
   weld_tol_frac: 0.1,
   preserve_normals: true,
@@ -177,9 +178,10 @@ export function describeUvPacking(stats) {
   const pct = gain => `+${Math.round((gain - 1) * 100)}%`
   const lo = stats.pack_scale_gain ?? 1
   const hi = stats.pack_scale_gain_max ?? lo
+  const diag = stats.diagonal_islands > 0 ? `, ${stats.diagonal_islands} diagonal` : ''
   return stats.fill_space && hi > lo + 0.005
-    ? `By shape + fill, ${pct(lo)} to ${pct(hi)} detail`
-    : `By shape, ${pct(lo)} detail`
+    ? `By shape + fill, ${pct(lo)} to ${pct(hi)} detail${diag}`
+    : `By shape, ${pct(lo)} detail${diag}`
 }
 
 // Result rows for an Auto UV run AND for the current-atlas report (uvReport):

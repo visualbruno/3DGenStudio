@@ -56,6 +56,10 @@ class AutoUvOptions(BaseModel):
                              description="Let the smaller islands grow (up to 2x) into the space the biggest "
                                          "ones leave free, so the texture is better used. Texel density is "
                                          "no longer the same on every island. Slower.")
+    diagonal_islands: bool = Field(default=False,
+                                   description="Let a long island that spans the atlas (a staff, a spear, a "
+                                               "belt) lie diagonally when that lets every island scale up. "
+                                               "Needs pack_shapes. Off = every island stays axis-aligned.")
 
     # --- topology repair ---
     weld: bool = Field(default=True, description="Proximity-weld coincident verts before unwrapping.")
