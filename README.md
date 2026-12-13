@@ -19,79 +19,79 @@
 
 | Date | Description |
 | --- | --- |
-| **2026-12-13** | AutoRetopo: Integrated Autoremesher (Quad)<br>SetupWizard: Ideogram 4.6 Dev, MOSS Image Edit, HairDeck<br>Tencent Cloud: Added Hunyun 3.6 and removed old versions<br>Optimize: Added latest meshoptimizer version with tangents<br>'ComfyUI: Direct3D-V3 v1.1' |
-| **2026-12-06** | AutoUV: Improved<br>SetupWizard: Direct3D-V3 Refiner<br>SetupWizard: AlphaAnything with Flux2Klein9B<br>SetupWizard: Background Remover with BEN3 |
-| **2026-11-30** | Workspace - Animate: AI provider can access mesh tools<br>Mesh Editor: Improved Segmentation<br>Mesh Editor: Improved AutoUV -> Use segmentation<br>Mesh Editor: Fixed "Check if Watertight" in Auto Retopo |
-| **2026-11-27** | Workspace - Animate: Rig any mesh with your AI provider<br>Auto Retopo: Speed up the processing<br>Mesh Editor - Modeling: Fixed faces and vertices selection<br>SetupWizard: Added Kandinsky Image SR 2.0 upscaler |
-| **2026-11-24** | Mesh Editor: Added PBR texture generator<br>Batch Project: Added PBR Stage<br>OpenAI: Removed deprecated image models<br>Fixed bugs |
-| **2026-11-08** | Workspace: Added new module "Animate with AI"<br>Workspace - Retopo: Added Refine<br>Workspace - Rig: Can align mesh to the ground and show bone names |
-| **2026-11-07** | New project type "Workspace" |
-| **2026-11-03** | Assets Page: Can delete selected assets<br>ComfyUI and MeshTools: Can select the GPU (nVidia only)<br>Tripo AI: Removed deprecated models<br>SetupWizard: Fixed download UltraTex PBR model |
-| **2026-11-01** | ComfyUI: Added Refine Mesh with Hi3D<br>Improved Optimize tool<br>Fixed missing natten package for Pixal3D |
-| **2026-10-25** | SetupWizard: Added Fibo 2.0 Image Model<br>Improved AutoRetopo<br>Improved UltraTex |
-| **2026-10-18** | Batch Project: Added Stage Action "Auto Retopo"<br>SetupWizard: Added Qwen Image 2.1 Turbo<br>SetupWizard: Added MOSS Image<br>SetupWizard: Added Flux3 Klein<br>SetupWizard: Can resume a download<br>AutoUV: Improved and added more options<br>Fixed bugs |
-| **2026-10-06** | Batch Project: Added Stage Actions "AutoUV","Transfer Rig","Flatten to Albedo"<br>SetupWizard: Added UltraTex<br>Desktop App: Can use services from a remote computer<br>Fixed bugs |
-| **2026-09-27** | Batch Project: Moved execution to the backend<br>Batch Project: Stage supports ComfyUI, Optimize, AutoRig and Bake<br>Assets Page: Can search/filter versions of images/meshes<br>Assets Page: Can export a list of assets<br>Export Mesh: Can flat PBR textures to albedo (mobile)<br>Export Project: Use the asset name instead of the id<br>Fixed bugs |
-| **2026-09-23** | ComfyUI: Fixed "Gen TexturedMesh with Trellis2"<br>Batch Project: Can run the batch by Stage'<br>MCP: Added functions for Batch Project<br>SetupWizard: Added Qwen Image 2.1<br>AutoRetopo: Can fix open edges<br>AutoRig: Can modify mesh orientation<br>AutoRig: Fixed crash on Linux<br>ComfyUI: Updated MeshProjection workflows<br>MeshExport: Fixed LOD Texture Size |
-| **2026-09-18** | New: Building Generator - draw a plan, the graph builds every storey<br>Bake: Fixed bug<br>MeshEditor - Optimize: Updated to latest version |
-| **2026-09-14** | New: VFX Generator<br>ImageEditor - Seamless: Improved with more options<br>ComfyUI: Added MarigoldV2 for Normals and Albedo using Qwen Image Edit |
-| **2026-09-08** | Updated ComfyUI nodes and workflows for Trellis2, Pixal3D, Hunyuan<br>MeshEditor - AutoRig: Transfer skeleton and weights to another mesh (high poly to low poly)<br>Improved AutoRig<br>Fixed Animation Editor |
-| **2026-09-07** | New: Tree Generator<br>Image Editor: Added Seamless mode |
-| **2026-09-06** | New: Assembly Editor |
-| **2026-09-03** | MeshEditor: Added Segmentation mode<br>MeshEditor - AutoRig: Improved MoCap<br>MeshEditor Auto-Rig: Can save and import custom animations<br>MeshEditor Auto-Rig: Fixed Weight Painting mode<br>MeshEditor: Reorganized Tools Menu<br>ComfyUI: Can cancel a job<br>MeshEditor AutoUV: Fixed Normals<br>MeshEditor Segmentation: Exported parts can keep the mesh texture<br>MeshEditor Bake: Fixed bugs |
-| **2026-08-30** | Multi-User: Can host the server on another machine<br>Desktop App: Check if the ports are already used<br>Graph/Kanban: Paste image directly in your project<br>MeshEditor - AutoRig: Many improvements |
-| **2026-08-27** | Animations: Integrated MoCapAnythingV2 (video-to-motion)<br>MeshEditor: Added viewport gizmo and Perspective/Orthographic view<br>Updated npm packages<br>Fixed startup speed in dev mode<br>Animations: Added Horse animations from mesh2motion<br>Kanban: "Auto Rig" preselects the current displayed mesh<br>MCP: Improved input parameters validation (useful for small local llm)<br>SetupWizard: Added Trellis2 and Pixal3D ComfyUI Native |
-| **2026-08-24** | Animations: Integrated Kimodo<br>MCP: Added support for Tags<br>ComfyUI: Updated dependencies and nodes<br>QwenVL: Added new models |
-| **2026-08-21** | Assets: Can tag assets<br>Uninstaller: Can delete your data<br>Hitem3D: Added v3.0 model<br>TripoAI: Added 8K "extreme" texture quality<br>Graph: Added missing labels for external APIs<br>Optimize and LOD export: Added more options |
-| **2026-08-19** | Bake mode: Fixed colour too dark<br>Installer: Fixed process still open<br>Updated MCP |
-| **2026-08-18** | MeshEditor new modes: Bake and Game-Ready<br>Export: Can export LOD and Collision Mesh<br>Animations: Improved human retargeting<br>Desktop App: Can see logs<br>Fixed Z-Image Turbo VAE download<br>Auto-Rig: Can edit/add/delete bones. |
-| **2026-08-15** | MeshPreviewer: Can see skeleton for rigged mesh.<br>Graph project: Added new node type "Rig Mesh"<br>Graph project: Display the mesh previewer instead of the mesh in the node<br>Kanban project: Rigging column can run "Auto Rig"<br>Kanban project: ComfyUI workflow default inputs image/mesh are the current displayed image/mesh |
-| **2026-08-09** | Batch project: Added image,mesh and boolean types. Can delete a result<br>Mesh Export: Fixed PBR material when exporting in OBJ file<br>Inpainting: Added inpainting workflows with Flux2Klein |
-| **2026-08-08** | New project type: Batch<br>Graph page: nodes keep the last parameters |
-| **2026-08-07** | Fixed bugs<br>Support for Chinese computer<br>Updated managed ComfyUI and packages<br>SetupWizard: Added SAM 3.1 model<br>Updated all image workflows |
-| **2026-07-31** | Desktop App: Install ComfyUI<br>ImageEditor: Fixed alpha transparency<br>MultiView support with Trellis2 |
-| **2026-07-28** | Fixed Desktop App on Linux<br>ComfyUI: Added Enums<br>Wireframe mode in Mesh Previewer |
-| **2026-07-27** | ComfyUI: Custom models folder<br>Mesh Export: Save last output folder<br>DB: Fixed assets linked to a project<br>Kanban: Can add more meshes and images from any column<br>Desktop App: Fixed Graph page slowness |
-| **2026-07-23** | Added Brainstorming Boards |
-| **2026-07-20** | MCP Server<br>Graph Page: Added Reorganize button<br>Graph Page: Save the last position and zoom level<br>Graph Page: Simplified Image Node Actions<br>Desktop App: Fixed Wiki<br>Desktop App: Auto-start python services in Settings<br>3D Mesh: Thumbnail is now generated by mesh-tools (python) |
-| **2026-07-16** | Mesh Preview: FBX Export (Unity, Unreal Engine)<br>Graph Page: Can import a mesh directly from the computer<br>Kanban board: Added Rigging column |
-| **2026-07-15** | MeshEditor: Auto Rig with Skintokens<br>Fixed Desktop App Setup |
-| **2026-07-10** | Desktop App Installer<br>Speed up Auto Retopo<br>Added Clean Non-Manifold Edges in Auto Retopo |
-| **2026-07-08** | Added Hitem3D API v1 |
-| **2026-07-07** | Fixed slowness when queuing multiple ComfyUI workflows<br>SetupWizard: Added Gen Mesh with Hy2.0<br>MeshEditor - Projection: Fixed Blend overlap seams with original texture |
-| **2026-07-04** | Projects can be exported/imported<br>DB has been restructured and simplified<br>SetupWizard: Added Sam3.1 Segmentation + Gen Mesh with Hy2.1 |
-| **2026-07-03** | Mesh Editor: Added Optimize mode<br>Setup Wizard: Added Boogu Image and Image Editor<br>Kanban: Added a Name field for Image Generation<br>Image Editor: Can choose a name for saved image<br>OpenAI: Added gpt-image-2 model |
-| **2026-07-01** | Added a python server<br>Mesh Editor : Added experimental "Auto UV" and "Auto Retopo" |
-| **2026-06-28** | Can navigate on different pages during a ComfyUI workflow execution<br>SetupWizard: Added Krea2 Turbo<br>Server can be configured on another machine/port |
-| **2026-06-24** | Mesh Editor: Added Wireframe toggle<br>Workflows: Can be shared<br>Tripo AI: Updated to v3<br>Graph Page: Fixed name used to save a mesh from an API<br>Run.bat: Fixed slowness |
-| **2026-06-22** | Can delete Mesh Versions in Assets page<br>Fixed "Seam Smoothing" in MeshEditor Projection<br>Added Flux2Klein 4B |
-| **2026-06-17** | Added Info Icon in GraphPage: Last Parameters used<br>ComfyUI workflows are sorted by name everywhere<br>Fixed bug in MeshEditor when ComfyUI crashes |
-| **2026-06-16** | Assets page: Can group by project and improved Workflows layout<br>Cleaned Projects page and added rename button<br>MeshEditor Projection: Drawing mask is asynchronous |
-| **2026-06-15** | Can export mesh from MeshPreviewer and MeshEditor<br>Improved Projection in MeshEditor<br>Added/Updated example workflows |
-| **2026-06-12** | MeshEditor - Projection : Can use a Mask<br>Textbox : Can use a ComfyUI workflow to generate a text |
-| **2026-06-09** | Can drag and drop images directly from your computer into your project<br>Added "Set as default" checkbox for ComfyUI Workflows<br>Kanban page: Can add a mesh directly in Mesh Gen column<br>Generated mesh is now a child of parent mesh |
-| **2026-06-05** | Refactored the code<br>Fixed MeshEditor<br>Added more workflows |
-| **2026-06-03** | Mesh Editor - Projection Mode: GPU Processing and Improved seams<br>Image Editor: New ComfyUI mode in AI<br>Graph page: Text node can generate text with ComfyUI<br>Setup Wizard: Added Flux2Dev and Flux2Klein9B |
-| **2026-05-29** | Added Setup Wizard<br>Added a Wiki |
-| **2026-05-23** | Mesh Editor : Projection mode can sent Textured/Untextured view to ComfyUI<br>Fixed delete a project |
-| **2026-05-21** | Fixed bugs |
-| **2026-05-20** | Mesh Editor: New Projection mode<br>Renamed Boolean mode by Displace |
-| **2026-05-15** | Mesh Editor: Fixed modifications applied between modes |
-| **2026-05-14** | Mesh Editor: Added new Boolean mode |
-| **2026-05-07** | Image Editor: Added an experimental Shadow Remover<br>Image Editor: Can draw and erase the Base Layer<br>Notifications: Display errors in notifications panel<br>Graph Page: Can drag output connector to the workflow |
-| **2026-05-05** | Can generate Mesh using Tripo AI and Tencent Cloud<br>Image Editor : Added Zoom-In/Out feature |
-| **2026-05-04** | New Image Editor |
-| **2026-05-03** | Support of abr file (Adobe Brush)<br>Improved performances in Graph mode<br>Fixed bugs in Mesh Editor with the brushes |
-| **2026-05-02** | Added "Sculpting" mode in MeshEditor<br>Implemented "Search Assets"<br>Improved Modeling mode in Mesh Editor |
-| **2026-04-30** | Painting mode: Added Layer selection<br>Can erase a layer using a brush<br>Fixed drawing on UV seams |
-| **2026-04-29** | Added "Painting" mode in MeshEditor |
-| **2026-04-28** | Added AssetSelector Dialog<br>MeshEditor: Added dropdowns for the inputs<br>Added real system metrics in the footer<br>Improved loading time in Mesh Editor<br>Fixed parent in Graph mode |
-| **2026-04-27** | Improved Inpainting in Mesh Editor |
-| **2026-04-25** | Improved the details of Inpainting in Mesh Editor |
-| **2026-04-24** | Added Inpainting function in Mesh Editor<br>Added ComfyUI workflow examples |
-| **2026-04-21** | Added Graph Node "Image Compare"<br>Improved a bit the "Mesh Editor" (not good yet) |
-| **2026-04-19** | Improve the way to import ComfyUI workflows<br>Added a draft version of Mesh Editor<br>Added Change Log in Projects page |
-| **2026-04-19** | First release |
+| **2026‑12‑13** | AutoRetopo: Integrated Autoremesher (Quad)<br>SetupWizard: Ideogram 4.6 Dev, MOSS Image Edit, HairDeck<br>Tencent Cloud: Added Hunyun 3.6 and removed old versions<br>Optimize: Added latest meshoptimizer version with tangents<br>'ComfyUI: Direct3D-V3 v1.1' |
+| **2026‑12‑06** | AutoUV: Improved<br>SetupWizard: Direct3D-V3 Refiner<br>SetupWizard: AlphaAnything with Flux2Klein9B<br>SetupWizard: Background Remover with BEN3 |
+| **2026‑11‑30** | Workspace - Animate: AI provider can access mesh tools<br>Mesh Editor: Improved Segmentation<br>Mesh Editor: Improved AutoUV -> Use segmentation<br>Mesh Editor: Fixed "Check if Watertight" in Auto Retopo |
+| **2026‑11‑27** | Workspace - Animate: Rig any mesh with your AI provider<br>Auto Retopo: Speed up the processing<br>Mesh Editor - Modeling: Fixed faces and vertices selection<br>SetupWizard: Added Kandinsky Image SR 2.0 upscaler |
+| **2026‑11‑24** | Mesh Editor: Added PBR texture generator<br>Batch Project: Added PBR Stage<br>OpenAI: Removed deprecated image models<br>Fixed bugs |
+| **2026‑11‑08** | Workspace: Added new module "Animate with AI"<br>Workspace - Retopo: Added Refine<br>Workspace - Rig: Can align mesh to the ground and show bone names |
+| **2026‑11‑07** | New project type "Workspace" |
+| **2026‑11‑03** | Assets Page: Can delete selected assets<br>ComfyUI and MeshTools: Can select the GPU (nVidia only)<br>Tripo AI: Removed deprecated models<br>SetupWizard: Fixed download UltraTex PBR model |
+| **2026‑11‑01** | ComfyUI: Added Refine Mesh with Hi3D<br>Improved Optimize tool<br>Fixed missing natten package for Pixal3D |
+| **2026‑10‑25** | SetupWizard: Added Fibo 2.0 Image Model<br>Improved AutoRetopo<br>Improved UltraTex |
+| **2026‑10‑18** | Batch Project: Added Stage Action "Auto Retopo"<br>SetupWizard: Added Qwen Image 2.1 Turbo<br>SetupWizard: Added MOSS Image<br>SetupWizard: Added Flux3 Klein<br>SetupWizard: Can resume a download<br>AutoUV: Improved and added more options<br>Fixed bugs |
+| **2026‑10‑06** | Batch Project: Added Stage Actions "AutoUV","Transfer Rig","Flatten to Albedo"<br>SetupWizard: Added UltraTex<br>Desktop App: Can use services from a remote computer<br>Fixed bugs |
+| **2026‑09‑27** | Batch Project: Moved execution to the backend<br>Batch Project: Stage supports ComfyUI, Optimize, AutoRig and Bake<br>Assets Page: Can search/filter versions of images/meshes<br>Assets Page: Can export a list of assets<br>Export Mesh: Can flat PBR textures to albedo (mobile)<br>Export Project: Use the asset name instead of the id<br>Fixed bugs |
+| **2026‑09‑23** | ComfyUI: Fixed "Gen TexturedMesh with Trellis2"<br>Batch Project: Can run the batch by Stage'<br>MCP: Added functions for Batch Project<br>SetupWizard: Added Qwen Image 2.1<br>AutoRetopo: Can fix open edges<br>AutoRig: Can modify mesh orientation<br>AutoRig: Fixed crash on Linux<br>ComfyUI: Updated MeshProjection workflows<br>MeshExport: Fixed LOD Texture Size |
+| **2026‑09‑18** | New: Building Generator - draw a plan, the graph builds every storey<br>Bake: Fixed bug<br>MeshEditor - Optimize: Updated to latest version |
+| **2026‑09‑14** | New: VFX Generator<br>ImageEditor - Seamless: Improved with more options<br>ComfyUI: Added MarigoldV2 for Normals and Albedo using Qwen Image Edit |
+| **2026‑09‑08** | Updated ComfyUI nodes and workflows for Trellis2, Pixal3D, Hunyuan<br>MeshEditor - AutoRig: Transfer skeleton and weights to another mesh (high poly to low poly)<br>Improved AutoRig<br>Fixed Animation Editor |
+| **2026‑09‑07** | New: Tree Generator<br>Image Editor: Added Seamless mode |
+| **2026‑09‑06** | New: Assembly Editor |
+| **2026‑09‑03** | MeshEditor: Added Segmentation mode<br>MeshEditor - AutoRig: Improved MoCap<br>MeshEditor Auto-Rig: Can save and import custom animations<br>MeshEditor Auto-Rig: Fixed Weight Painting mode<br>MeshEditor: Reorganized Tools Menu<br>ComfyUI: Can cancel a job<br>MeshEditor AutoUV: Fixed Normals<br>MeshEditor Segmentation: Exported parts can keep the mesh texture<br>MeshEditor Bake: Fixed bugs |
+| **2026‑08‑30** | Multi-User: Can host the server on another machine<br>Desktop App: Check if the ports are already used<br>Graph/Kanban: Paste image directly in your project<br>MeshEditor - AutoRig: Many improvements |
+| **2026‑08‑27** | Animations: Integrated MoCapAnythingV2 (video-to-motion)<br>MeshEditor: Added viewport gizmo and Perspective/Orthographic view<br>Updated npm packages<br>Fixed startup speed in dev mode<br>Animations: Added Horse animations from mesh2motion<br>Kanban: "Auto Rig" preselects the current displayed mesh<br>MCP: Improved input parameters validation (useful for small local llm)<br>SetupWizard: Added Trellis2 and Pixal3D ComfyUI Native |
+| **2026‑08‑24** | Animations: Integrated Kimodo<br>MCP: Added support for Tags<br>ComfyUI: Updated dependencies and nodes<br>QwenVL: Added new models |
+| **2026‑08‑21** | Assets: Can tag assets<br>Uninstaller: Can delete your data<br>Hitem3D: Added v3.0 model<br>TripoAI: Added 8K "extreme" texture quality<br>Graph: Added missing labels for external APIs<br>Optimize and LOD export: Added more options |
+| **2026‑08‑19** | Bake mode: Fixed colour too dark<br>Installer: Fixed process still open<br>Updated MCP |
+| **2026‑08‑18** | MeshEditor new modes: Bake and Game-Ready<br>Export: Can export LOD and Collision Mesh<br>Animations: Improved human retargeting<br>Desktop App: Can see logs<br>Fixed Z-Image Turbo VAE download<br>Auto-Rig: Can edit/add/delete bones. |
+| **2026‑08‑15** | MeshPreviewer: Can see skeleton for rigged mesh.<br>Graph project: Added new node type "Rig Mesh"<br>Graph project: Display the mesh previewer instead of the mesh in the node<br>Kanban project: Rigging column can run "Auto Rig"<br>Kanban project: ComfyUI workflow default inputs image/mesh are the current displayed image/mesh |
+| **2026‑08‑09** | Batch project: Added image,mesh and boolean types. Can delete a result<br>Mesh Export: Fixed PBR material when exporting in OBJ file<br>Inpainting: Added inpainting workflows with Flux2Klein |
+| **2026‑08‑08** | New project type: Batch<br>Graph page: nodes keep the last parameters |
+| **2026‑08‑07** | Fixed bugs<br>Support for Chinese computer<br>Updated managed ComfyUI and packages<br>SetupWizard: Added SAM 3.1 model<br>Updated all image workflows |
+| **2026‑07‑31** | Desktop App: Install ComfyUI<br>ImageEditor: Fixed alpha transparency<br>MultiView support with Trellis2 |
+| **2026‑07‑28** | Fixed Desktop App on Linux<br>ComfyUI: Added Enums<br>Wireframe mode in Mesh Previewer |
+| **2026‑07‑27** | ComfyUI: Custom models folder<br>Mesh Export: Save last output folder<br>DB: Fixed assets linked to a project<br>Kanban: Can add more meshes and images from any column<br>Desktop App: Fixed Graph page slowness |
+| **2026‑07‑23** | Added Brainstorming Boards |
+| **2026‑07‑20** | MCP Server<br>Graph Page: Added Reorganize button<br>Graph Page: Save the last position and zoom level<br>Graph Page: Simplified Image Node Actions<br>Desktop App: Fixed Wiki<br>Desktop App: Auto-start python services in Settings<br>3D Mesh: Thumbnail is now generated by mesh-tools (python) |
+| **2026‑07‑16** | Mesh Preview: FBX Export (Unity, Unreal Engine)<br>Graph Page: Can import a mesh directly from the computer<br>Kanban board: Added Rigging column |
+| **2026‑07‑15** | MeshEditor: Auto Rig with Skintokens<br>Fixed Desktop App Setup |
+| **2026‑07‑10** | Desktop App Installer<br>Speed up Auto Retopo<br>Added Clean Non-Manifold Edges in Auto Retopo |
+| **2026‑07‑08** | Added Hitem3D API v1 |
+| **2026‑07‑07** | Fixed slowness when queuing multiple ComfyUI workflows<br>SetupWizard: Added Gen Mesh with Hy2.0<br>MeshEditor - Projection: Fixed Blend overlap seams with original texture |
+| **2026‑07‑04** | Projects can be exported/imported<br>DB has been restructured and simplified<br>SetupWizard: Added Sam3.1 Segmentation + Gen Mesh with Hy2.1 |
+| **2026‑07‑03** | Mesh Editor: Added Optimize mode<br>Setup Wizard: Added Boogu Image and Image Editor<br>Kanban: Added a Name field for Image Generation<br>Image Editor: Can choose a name for saved image<br>OpenAI: Added gpt-image-2 model |
+| **2026‑07‑01** | Added a python server<br>Mesh Editor : Added experimental "Auto UV" and "Auto Retopo" |
+| **2026‑06‑28** | Can navigate on different pages during a ComfyUI workflow execution<br>SetupWizard: Added Krea2 Turbo<br>Server can be configured on another machine/port |
+| **2026‑06‑24** | Mesh Editor: Added Wireframe toggle<br>Workflows: Can be shared<br>Tripo AI: Updated to v3<br>Graph Page: Fixed name used to save a mesh from an API<br>Run.bat: Fixed slowness |
+| **2026‑06‑22** | Can delete Mesh Versions in Assets page<br>Fixed "Seam Smoothing" in MeshEditor Projection<br>Added Flux2Klein 4B |
+| **2026‑06‑17** | Added Info Icon in GraphPage: Last Parameters used<br>ComfyUI workflows are sorted by name everywhere<br>Fixed bug in MeshEditor when ComfyUI crashes |
+| **2026‑06‑16** | Assets page: Can group by project and improved Workflows layout<br>Cleaned Projects page and added rename button<br>MeshEditor Projection: Drawing mask is asynchronous |
+| **2026‑06‑15** | Can export mesh from MeshPreviewer and MeshEditor<br>Improved Projection in MeshEditor<br>Added/Updated example workflows |
+| **2026‑06‑12** | MeshEditor - Projection : Can use a Mask<br>Textbox : Can use a ComfyUI workflow to generate a text |
+| **2026‑06‑09** | Can drag and drop images directly from your computer into your project<br>Added "Set as default" checkbox for ComfyUI Workflows<br>Kanban page: Can add a mesh directly in Mesh Gen column<br>Generated mesh is now a child of parent mesh |
+| **2026‑06‑05** | Refactored the code<br>Fixed MeshEditor<br>Added more workflows |
+| **2026‑06‑03** | Mesh Editor - Projection Mode: GPU Processing and Improved seams<br>Image Editor: New ComfyUI mode in AI<br>Graph page: Text node can generate text with ComfyUI<br>Setup Wizard: Added Flux2Dev and Flux2Klein9B |
+| **2026‑05‑29** | Added Setup Wizard<br>Added a Wiki |
+| **2026‑05‑23** | Mesh Editor : Projection mode can sent Textured/Untextured view to ComfyUI<br>Fixed delete a project |
+| **2026‑05‑21** | Fixed bugs |
+| **2026‑05‑20** | Mesh Editor: New Projection mode<br>Renamed Boolean mode by Displace |
+| **2026‑05‑15** | Mesh Editor: Fixed modifications applied between modes |
+| **2026‑05‑14** | Mesh Editor: Added new Boolean mode |
+| **2026‑05‑07** | Image Editor: Added an experimental Shadow Remover<br>Image Editor: Can draw and erase the Base Layer<br>Notifications: Display errors in notifications panel<br>Graph Page: Can drag output connector to the workflow |
+| **2026‑05‑05** | Can generate Mesh using Tripo AI and Tencent Cloud<br>Image Editor : Added Zoom-In/Out feature |
+| **2026‑05‑04** | New Image Editor |
+| **2026‑05‑03** | Support of abr file (Adobe Brush)<br>Improved performances in Graph mode<br>Fixed bugs in Mesh Editor with the brushes |
+| **2026‑05‑02** | Added "Sculpting" mode in MeshEditor<br>Implemented "Search Assets"<br>Improved Modeling mode in Mesh Editor |
+| **2026‑04‑30** | Painting mode: Added Layer selection<br>Can erase a layer using a brush<br>Fixed drawing on UV seams |
+| **2026‑04‑29** | Added "Painting" mode in MeshEditor |
+| **2026‑04‑28** | Added AssetSelector Dialog<br>MeshEditor: Added dropdowns for the inputs<br>Added real system metrics in the footer<br>Improved loading time in Mesh Editor<br>Fixed parent in Graph mode |
+| **2026‑04‑27** | Improved Inpainting in Mesh Editor |
+| **2026‑04‑25** | Improved the details of Inpainting in Mesh Editor |
+| **2026‑04‑24** | Added Inpainting function in Mesh Editor<br>Added ComfyUI workflow examples |
+| **2026‑04‑21** | Added Graph Node "Image Compare"<br>Improved a bit the "Mesh Editor" (not good yet) |
+| **2026‑04‑19** | Improve the way to import ComfyUI workflows<br>Added a draft version of Mesh Editor<br>Added Change Log in Projects page |
+| **2026‑04‑19** | First release |
 
 ---
 
