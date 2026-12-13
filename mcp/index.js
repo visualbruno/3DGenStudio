@@ -60,7 +60,7 @@ const TOOL_GROUPS = {
   vfx: { register: registerVfxTools, cost: 11746 },
   building: { register: registerBuildingTools, cost: 12508 },
   animation: { register: registerAnimationTools, cost: 49543 },
-  modeling: { register: registerModelingTools, cost: 8669 },
+  modeling: { register: registerModelingTools, cost: 9859 },
   assets: { register: registerAssetTools, cost: 14093 },
   settings: { register: registerSettingsTools, cost: 1688 }
 };
@@ -207,7 +207,7 @@ const INSTRUCTION_BLOCKS = [
   },
   {
     groups: ['modeling'],
-    text: '- Modeling a NEW mesh from reference images ("Model with AI"): new_model (references labelled front / back / left / right / top - the camera of each is known) -> view_references -> modeling_guide (once) -> model_ops -> compare_to_reference -> fix -> save_model. You do not write code or vertices one by one: the model is a list of vocabulary ops (box, cylinder, extrude a traced polygon, lathe, tube, sweep, cut, mirror, array, smooth...) that refer to each other by id, recompiled into a mesh after every edit. Every op that no other op uses becomes a PART (its own node, name and colour in the saved GLB). Metres, Y up, the object faces +Z, its left is +X, degrees. Block out the big masses first and match the silhouettes before adding detail; read each op report - an error names the field, a warning says when a cut removed nothing. THE DRAFT IS NOT AN ASSET: edits are free, only save_model creates an asset (the first save) or a new version (later saves) - save when the model is a real step forward. open_model turns a saved model back into a draft.'
+    text: '- Modeling a NEW mesh from reference images ("Model with AI"): new_model (references labelled front / back / left / right / top - the camera of each is known) -> view_references -> modeling_guide (once) -> model_ops -> compare_to_reference -> fix -> save_model. You do not write code or vertices one by one: the model is a list of vocabulary ops (box, cylinder, extrude a traced polygon, lathe, tube, sweep, cut, mirror, array, smooth...) that refer to each other by id, recompiled into a mesh after every edit. Every op that no other op uses becomes a PART (its own node, name and colour in the saved GLB). Metres, Y up, the object faces +Z, its left is +X, degrees. Block out the big masses first and match the silhouettes before adding detail (characters: modeling_guide topic character - then one pass per part with compare_to_reference focus, the hand / eye / hair ops and sculpt strokes); read each op report - an error names the field, a warning says when a cut removed nothing. THE DRAFT IS NOT AN ASSET: edits are free, only save_model creates an asset (the first save) or a new version (later saves) - save when the model is a real step forward. open_model turns a saved model back into a draft.'
   },
   {
     groups: ['tree'],

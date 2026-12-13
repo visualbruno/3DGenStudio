@@ -18,7 +18,8 @@ export const CREASE_ANGLE = 40;
 
 function parseColor(value) {
   if (Array.isArray(value)) return value.map(v => Math.max(0, Math.min(1, Number(v) || 0)));
-  const hex = String(value).trim().replace('#', '');
+  let hex = String(value).trim().replace('#', '');
+  if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
   return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 }
 
@@ -33,6 +34,21 @@ function resolveValue(type, value, params) {
     case 'points2': case 'points3': return value.map(p => p.map(num));
     case 'numbers': return Array.isArray(value) ? value.map(num) : num(value);
     case 'color': return parseColor(value);
+    case 'sections': return value.map(sec => ({
+      at: sec.at.map(num),
+      size: sec.size ? sec.size.map(num) : [2 * num(sec.radius), 2 * num(sec.radius)],
+      square: sec.square === undefined ? 0 : num(sec.square),
+      rotate: sec.rotate === undefined ? 0 : num(sec.rotate)
+    }));
+    case 'strokes': return value.map(st => ({
+      brush: st.brush,
+      points: st.points.map(p => p.map(num)),
+      radius: num(st.radius),
+      ...(st.amount === undefined ? {} : { amount: num(st.amount) }),
+      ...(st.strength === undefined ? {} : { strength: num(st.strength) }),
+      smooth: st.smooth !== false,
+      taper: st.taper === true
+    }));
     default: return value;
   }
 }
@@ -199,8 +215,9 @@ export const roundVec = (v, d = 4) => v.map(x => round(x, d));
 
 function extractShape(shape) {
   const solidMeshes = shape.solids.filter(s => !s.isEmpty()).map(meshArrays);
+  const surfaces = shape.surfaces || [];
   const solid = solidMeshes.length ? concatMeshes(solidMeshes) : null;
-  const surface = shape.surfaces.length ? concatMeshes(shape.surfaces) : null;
+  const surface = surfaces.length ? concatMeshes(surfaces) : null;
   const primitives = [];
   if (solid && solid.indices.length) primitives.push({ ...creaseNormals(solid.positions, solid.indices), doubleSided: false });
   if (surface && surface.indices.length) primitives.push({ ...creaseNormals(surface.positions, surface.indices), doubleSided: true });
@@ -241,6 +258,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
         const a = resolveArgs(spec, raw, doc.params, values);
         const ctx = {
           warn: msg => entry.warnings.push(msg),
+          note: info => Object.assign(entry, info),
           refName: (field, index = 0) => (Array.isArray(raw[field]) ? raw[field][index] : raw[field])
         };
         let value = spec.build(a, k, ctx);
@@ -292,10 +310,50 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       for (const id of opRefs(raw)) if (id !== raw.id) consumed.add(id);
     }
     const parts = [];
+    const look = entry => ({
+      roughness: Math.max(0, Math.min(1, entry.look?.roughness ?? 0.6)),
+      metallic: Math.max(0, Math.min(1, entry.look?.metallic ?? 0))
+    });
     for (const entry of report) {
       if (!entry.ok || entry.kind !== 'shape') continue;
       const out = entry.look?.output;
       if (out === false || (out !== true && consumed.has(entry.id))) continue;
+      if (entry.value.pieces) {
+        // One part per coloured piece (an eye's white, iris, pupil, lids);
+        // copies of the same piece (two mirrored eyes) share a part.
+        const bySuffix = new Map();
+        for (const pc of entry.value.pieces) {
+          const slot = bySuffix.get(pc.suffix) || { color: pc.color, solids: [] };
+          slot.solids.push(...pc.solids.filter(s => !s.isEmpty()));
+          bySuffix.set(pc.suffix, slot);
+        }
+        for (const [suffix, slot] of bySuffix) {
+          const primitives = extractShape({ solids: slot.solids, surfaces: [] });
+          if (!primitives.length) continue;
+          let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+          for (const s of slot.solids) {
+            const b = s.boundingBox();
+            min = min.map((v, c) => Math.min(v, b.min[c]));
+            max = max.map((v, c) => Math.max(v, b.max[c]));
+          }
+          parts.push({
+            id: `${entry.id}_${suffix}`,
+            name: `${entry.look?.name || entry.id}_${suffix}`,
+            source: entry.id,
+            color: slot.color,
+            ...look(entry),
+            primitives,
+            triangles: primitives.reduce((sum, pr) => sum + pr.indices.length / 3, 0),
+            bounds: { min: roundVec(min), max: roundVec(max) },
+            size: roundVec(max.map((v, c) => v - min[c])),
+            volume: round(slot.solids.reduce((sum, x) => sum + x.volume(), 0), 6),
+            open: false,
+            pieces: inspect ? slot.solids.reduce((n, x) => n + x.decompose().length, 0) : undefined,
+            _solids: inspect ? slot.solids : null
+          });
+        }
+        continue;
+      }
       const primitives = extractShape(entry.value);
       if (!primitives.length) continue;
       const solids = entry.value.solids.filter(s => !s.isEmpty());
@@ -303,8 +361,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
         id: entry.id,
         name: entry.look?.name || entry.id,
         color: entry.look?.color || DEFAULT_COLOR,
-        roughness: Math.max(0, Math.min(1, entry.look?.roughness ?? 0.6)),
-        metallic: Math.max(0, Math.min(1, entry.look?.metallic ?? 0)),
+        ...look(entry),
         primitives,
         triangles: primitives.reduce((s, p) => s + p.indices.length / 3, 0),
         bounds: entry.bounds,
@@ -357,7 +414,8 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       if (e.bounds) r.bounds = e.bounds;
       if (e.area !== undefined) r.area = e.area;
       if (e.points !== undefined) r.points = e.points;
-      if (e.ok && e.kind === 'shape') r.part = parts.some(p => p.id === e.id);
+      if (e.detail !== undefined) r.detail = e.detail;
+      if (e.ok && e.kind === 'shape') r.part = parts.some(p => p.id === e.id || p.source === e.id);
       if (e.ms > 250) r.ms = e.ms;
       return r;
     });

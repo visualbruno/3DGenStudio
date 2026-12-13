@@ -22,11 +22,17 @@ export function modelSystemPrompt({ projectId, draftId, references = [], name = 
     `Project id: ${projectId}. Model draft: ${draftId}${name ? ` ("${name}")` : ''}. Pass draftId on every modeling tool call.`,
     'Reference images:',
     refs,
+    ...(references.length && !references.some(r => r.view === 'left' || r.view === 'right')
+      ? ['No side view: the front-to-back depth is unknown. Use typical proportions for the kind of object, keep depths plausible, and say in notes that the depth is estimated.']
+      : []),
     '',
     'How to work:',
     '- First turn: view_references (look closely: proportions, the main masses, symmetry, holes, what is round and what is flat), then modeling_guide once for the vocabulary. Decide the real-world size (a chair seat is ~0.45 m high, a mug ~0.1 m) and write the key sizes as params. Give the model its name (model_ops name, e.g. "Wooden chair") in your first edit.',
     '- The model is a list of ops you send with model_ops; an op with an existing id REPLACES it. Several ops per call. Ids are short names of what they are (seat, leg, handle) - every op no other op uses becomes a PART with that name, so name and colour parts the way the object is really divided.',
-    '- Block out the big masses first, then compare_to_reference and match the silhouettes and proportions (aim for a high match in every view) BEFORE adding detail. Then refine: profiles traced from the reference (polygon + extrude or lathe), cuts for holes and slots, mirror for symmetric parts, smooth or hull for organic forms, colours from the images.',
+    '- Block out the big masses first, then compare_to_reference and match the silhouettes and proportions (aim for a high match in every view) BEFORE adding detail. Then refine: profiles traced from the reference (polygon + extrude or lathe), cuts for holes and slots, mirror for symmetric parts, colours from the images.',
+    '- Creatures, characters and clothing: follow the ORGANIC recipe (modeling_guide topic organic): the body is ONE blend of a loft torso, tube limbs and a head; clothing is hollow lofts over it; small details are separate parts. Separate primitives that only touch look like a mannequin.',
+    '- Characters (people, statues, creatures) are built in PASSES, part by part - modeling_guide topic character: block-out, then head and face, hands, torso and cloth, legs and feet, hair, accessories. A character takes 10-25 model_ops calls: never stop after the block-out. Each pass starts with compare_to_reference focus [the part\'s op ids] - it zooms the reference at full resolution onto that part - and ends when the outlines tile shows the part where the picture has it.',
+    '- Use the character ops: hand for every hand (never a sphere or a capsule), eye for eyes, hair for hair, sculpt for face features, muscles and cloth folds. Read sculpt stroke coordinates and placements off the world grid printed on the compare and view tiles; do not guess them.',
     '- Read every report: a refused op says why (fix the field), a failed op names the problem, warnings say when a cut removed nothing. A part that should be attached must touch its neighbour (inspect_model lists contacts and floating parts). Stand the object on the ground (lowest point at y = 0).',
     '- save_model when the model is a real step forward - a finished block-out the user should see kept, the finished model, or a change the user asked for. Not after every edit: the draft keeps your work between turns and the user watches it live.',
     '- The Workspace may show a model saved earlier: if the user asks to change THAT one (they will name it, or the message says so), call open_model with its asset id and continue on the draft it returns.',

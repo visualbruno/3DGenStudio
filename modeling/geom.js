@@ -162,7 +162,14 @@ export function smoothCurve(points, { closed = false, samples = 8 } = {}) {
   const n = points.length;
   if (n < 3) return points.map(p => p.slice());
   const dim = points[0].length;
-  const at = i => (closed ? points[(i + n) % n] : points[Math.max(0, Math.min(n - 1, i))]);
+  // Open curves: phantom points mirrored past the ends (not repeated end
+  // points, which slowed the curve to a stop there and bunched the samples).
+  const at = (i) => {
+    if (closed) return points[(i + n) % n];
+    if (i < 0) return points[0].map((v, k) => 2 * v - points[1][k]);
+    if (i > n - 1) return points[n - 1].map((v, k) => 2 * v - points[n - 2][k]);
+    return points[i];
+  };
   const dist = (a, b) => {
     let s = 0;
     for (let k = 0; k < dim; k += 1) s += (a[k] - b[k]) ** 2;

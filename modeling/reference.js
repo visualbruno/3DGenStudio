@@ -7,17 +7,24 @@
 // PROPORTIONS (the AI picks the real size), and a photo that is not perfectly
 // framed still compares fairly.
 //
-// Output per view: the reference, the model and an overlay - green where both
-// agree, RED where the reference has the object and the model does not
-// (missing: add there), BLUE where the model has material the reference does
-// not (extra: remove there) - plus numbers and plain-language hints, so a
-// model that cannot see images still gets the message.
+// Output per view: the reference and the model (both with a grid of WORLD
+// coordinates, so the AI reads positions off the picture), the model's part
+// outlines drawn over the reference (are the eyes, the hands where the
+// picture has them?) and an overlay - green where both agree, RED where the
+// reference has the object and the model does not (missing: add there), BLUE
+// where the model has material the reference does not (extra: remove there) -
+// plus numbers and plain-language hints, so a model that cannot see images
+// still gets the message.
+//
+// focus zooms every tile onto a region (the bounds of some ops): the reference
+// is cropped from the full-resolution image through the same fit, so a face or
+// a hand fills the tile instead of 30 pixels of it.
 import { Buffer } from 'node:buffer';
 import jpeg from 'jpeg-js';
 import { decodePng, downscaleRgba } from '../vfx/png.js';
 import { composeGrid, drawText } from '../animation/render.js';
 import { VIEW_BASES } from './geom.js';
-import { frameFor, gatherDraw, mergeItems, renderView } from './view.js';
+import { drawGrid, focusFrame, frameFor, gatherDraw, mergeItems, renderView } from './view.js';
 
 const BG = [24, 26, 30];
 const MARGIN = 1.08;
@@ -132,24 +139,33 @@ function referencePlacement(sil, S) {
   return { cx, cy, scale, box: { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY } };
 }
 
-/** Sample the reference into the tile: its silhouette mask and its pixels. */
-function referenceTiles(image, sil, place, S) {
+/**
+ * Sample the reference into a tile showing the model-view rectangle `tile`
+ * ({ cx, cy, half } in metres along the view's right / up): `toSource` maps a
+ * view point to pixels of the 512-pixel silhouette image; the colours come
+ * from `image` (any resolution) and the mask from `sil` at its own scale.
+ */
+function referenceTiles(image, sil, small, toSource, tile, S) {
   const mask = new Uint8Array(S * S);
   const img = new Uint8ClampedArray(S * S * 4);
+  const kImg = image.width / small.width;
+  const kSil = sil.width / small.width;
+  const step = (2 * tile.half) / S;
   for (let i = 0; i < S * S; i += 1) { img[i * 4] = BG[0]; img[i * 4 + 1] = BG[1]; img[i * 4 + 2] = BG[2]; img[i * 4 + 3] = 255; }
   for (let y = 0; y < S; y += 1) {
-    const sy = Math.floor(place.cy + (y + 0.5 - S / 2) * place.scale);
-    if (sy < 0 || sy >= image.height) continue;
+    const vy = tile.cy - (y + 0.5 - S / 2) * step;
     for (let x = 0; x < S; x += 1) {
-      const sx = Math.floor(place.cx + (x + 0.5 - S / 2) * place.scale);
-      if (sx < 0 || sx >= image.width) continue;
+      const [sx, sy] = toSource(tile.cx + (x + 0.5 - S / 2) * step, vy);
       const i = y * S + x;
-      mask[i] = sil.mask[sy * sil.width + sx];
-      const s = (sy * image.width + sx) * 4;
-      const a = image.rgba[s + 3] / 255;
-      img[i * 4] = image.rgba[s] * a + BG[0] * (1 - a);
-      img[i * 4 + 1] = image.rgba[s + 1] * a + BG[1] * (1 - a);
-      img[i * 4 + 2] = image.rgba[s + 2] * a + BG[2] * (1 - a);
+      const mx = Math.floor(sx * kSil), my = Math.floor(sy * kSil);
+      if (mx >= 0 && my >= 0 && mx < sil.width && my < sil.height) mask[i] = sil.mask[my * sil.width + mx];
+      const ix = Math.floor(sx * kImg), iy = Math.floor(sy * kImg);
+      if (ix < 0 || iy < 0 || ix >= image.width || iy >= image.height) continue;
+      const o = (iy * image.width + ix) * 4;
+      const a = image.rgba[o + 3] / 255;
+      img[i * 4] = image.rgba[o] * a + BG[0] * (1 - a);
+      img[i * 4 + 1] = image.rgba[o + 1] * a + BG[1] * (1 - a);
+      img[i * 4 + 2] = image.rgba[o + 2] * a + BG[2] * (1 - a);
     }
   }
   return { mask, tile: { img, width: S, height: S } };
@@ -216,6 +232,72 @@ function modelMask(merged, basis, frame, S) {
   return out;
 }
 
+/**
+ * Which part is in front at each pixel (-1 = background): `vertexPart` gives
+ * every merged vertex its part index. Depth along the view's toward axis.
+ */
+function modelIds(merged, vertexPart, basis, frame, S) {
+  const ids = new Int32Array(S * S).fill(-1);
+  const depth = new Float32Array(S * S).fill(-Infinity);
+  const scale = (S / 2) / frame.half;
+  const P = merged.positions;
+  const n = P.length / 3;
+  const proj = new Float32Array(n * 3);
+  for (let v = 0; v < n; v += 1) {
+    const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+    proj[v * 3] = (x * basis.right[0] + y * basis.right[1] + z * basis.right[2] - frame.cx) * scale + S / 2;
+    proj[v * 3 + 1] = S / 2 - (x * basis.up[0] + y * basis.up[1] + z * basis.up[2] - frame.cy) * scale;
+    proj[v * 3 + 2] = x * basis.toward[0] + y * basis.toward[1] + z * basis.toward[2];
+  }
+  const I = merged.indices;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+    const ax = proj[a], ay = proj[a + 1], bx = proj[b], by = proj[b + 1], cx = proj[c], cy = proj[c + 1];
+    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (Math.abs(area) < 1e-12) continue;
+    const minX = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxX = Math.min(S - 1, Math.ceil(Math.max(ax, bx, cx)));
+    const minY = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxY = Math.min(S - 1, Math.ceil(Math.max(ay, by, cy)));
+    if (minX > maxX || minY > maxY) continue;
+    const id = vertexPart[I[t]];
+    for (let y = minY; y <= maxY; y += 1) {
+      const py = y + 0.5;
+      for (let x = minX; x <= maxX; x += 1) {
+        const px = x + 0.5;
+        const w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
+        const w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
+        const w2 = 1 - w0 - w1;
+        if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+        const z = w0 * proj[a + 2] + w1 * proj[b + 2] + w2 * proj[c + 2];
+        const i = y * S + x;
+        if (z <= depth[i]) continue;
+        depth[i] = z;
+        ids[i] = id;
+      }
+    }
+  }
+  return ids;
+}
+
+/** The reference, dimmed, with the model's part edges and outline drawn over it. */
+function outlineTile(refTile, ids, S) {
+  const img = new Uint8ClampedArray(refTile.img.length);
+  for (let i = 0; i < S * S; i += 1) {
+    img[i * 4] = refTile.img[i * 4] * 0.55; img[i * 4 + 1] = refTile.img[i * 4 + 1] * 0.55; img[i * 4 + 2] = refTile.img[i * 4 + 2] * 0.55; img[i * 4 + 3] = 255;
+  }
+  for (let y = 0; y < S; y += 1) {
+    for (let x = 0; x < S; x += 1) {
+      const i = y * S + x;
+      const id = ids[i];
+      const r = x + 1 < S ? ids[i + 1] : id, d = y + 1 < S ? ids[i + S] : id;
+      if (id === r && id === d) continue;
+      // The silhouette in yellow, edges between parts in cyan.
+      const c = id < 0 || r < 0 || d < 0 ? [255, 215, 40] : [60, 230, 255];
+      img[i * 4] = c[0]; img[i * 4 + 1] = c[1]; img[i * 4 + 2] = c[2];
+    }
+  }
+  return { img, width: S, height: S };
+}
+
 /** A mask grown by one pixel (3 x 3). */
 function dilate(mask, S) {
   const out = new Uint8Array(S * S);
@@ -254,11 +336,23 @@ function regions(diff, S, value) {
 /**
  * Compare a compiled model with references: [{ view, image, assetId }] where
  * image = { width, height, rgba } or null when it could not be decoded.
- * Returns { views: [...metrics], png } - one row per reference.
+ * focus = { min, max } world box to zoom every view onto (or null).
+ * Returns { views: [...metrics], png } - one row of 4 tiles per reference.
  */
-export function compareWithReferences(compiled, references, { size = 256 } = {}) {
+export function compareWithReferences(compiled, references, { size = 256, focus = null } = {}) {
   const items = gatherDraw(compiled, {});
   const merged = items.length ? mergeItems(items) : null;
+  let vertexPart = null;
+  if (merged) {
+    vertexPart = new Int32Array(merged.positions.length / 3);
+    const partIndex = new Map(compiled.parts.map((pt, i) => [pt, i]));
+    let vo = 0;
+    for (const it of items) {
+      const n = it.prim.positions.length / 3;
+      vertexPart.fill(partIndex.get(it.part) ?? -2, vo, vo + n);
+      vo += n;
+    }
+  }
   const tiles = [];
   const results = [];
   for (const ref of references) {
@@ -276,17 +370,29 @@ export function compareWithReferences(compiled, references, { size = 256 } = {})
       results.push(result);
       continue;
     }
-    const place = referencePlacement(sil, size);
-    const { mask: refMask, tile: refTile } = referenceTiles(small, sil, place, size);
     if (!merged || !VIEW_BASES[ref.view]) {
       result.note = merged ? `unknown view ${ref.view}` : 'the model has no parts yet';
       results.push(result);
       continue;
     }
+    const place = referencePlacement(sil, size);
     const basis = VIEW_BASES[ref.view];
     const frame = modelFrame(basis, merged.positions, ref.view, place, size);
-    const mMask = modelMask(merged, basis, frame, size);
-    const modelTile = renderView(merged, ref.view, { size, frame, title: '' });
+    // The fit: a point of the model's view -> pixels of the 512-pixel image.
+    const k = (size / 2) / frame.half;
+    const toSource = (x, y) => [place.cx + (x - frame.cx) * k * place.scale, place.cy - (y - frame.cy) * k * place.scale];
+    let tileFrame = { cx: frame.cx, cy: frame.cy, half: frame.half };
+    let image = small, tileSil = sil;
+    if (focus) {
+      tileFrame = focusFrame(basis, focus, frame.half * 0.04);
+      // Crop from the full picture: a zoomed face must not be 30 pixels blown up.
+      image = downscaleRgba(ref.image, 2048);
+      tileSil = imageSilhouette(downscaleRgba(ref.image, 1024));
+    }
+    const { mask: refMask, tile: refTile } = referenceTiles(image, tileSil, small, toSource, tileFrame, size);
+    const mMask = modelMask(merged, basis, tileFrame, size);
+    const modelTile = renderView(merged, ref.view, { size, frame: tileFrame, title: '' });
+    const outTile = outlineTile(refTile, modelIds(merged, vertexPart, basis, tileFrame, size), size);
     // A pixel is only missing (or extra) when the other silhouette has nothing
     // within a pixel of it: thin legs and rails are a few pixels wide, and a
     // one-pixel rounding offset must not read as a 10% mismatch.
@@ -302,28 +408,36 @@ export function compareWithReferences(compiled, references, { size = 256 } = {})
     }
     const union = both + refOnly + modelOnly;
     result.match = union ? Math.round((both / union) * 1000) / 1000 : 0;
-    const bw = sil.bbox.maxX - sil.bbox.minX + 1, bh = sil.bbox.maxY - sil.bbox.minY + 1;
-    result.referenceAspect = Math.round((bh / bw) * 100) / 100;
-    result.modelAspect = frame.width > 0 ? Math.round((frame.height / frame.width) * 100) / 100 : null;
     result.missing = regions(diff, size, 2);
     result.extra = regions(diff, size, 3);
     const hints = [];
-    if (result.modelAspect) {
-      const ratio = result.referenceAspect / result.modelAspect;
-      if (ratio > 1.06) hints.push(`taller (or narrower): the reference is ${result.referenceAspect}x as tall as wide, the model ${result.modelAspect}x`);
-      else if (ratio < 0.94) hints.push(`wider (or shorter): the reference is ${result.referenceAspect}x as tall as wide, the model ${result.modelAspect}x`);
+    if (!focus) {
+      const bw = sil.bbox.maxX - sil.bbox.minX + 1, bh = sil.bbox.maxY - sil.bbox.minY + 1;
+      result.referenceAspect = Math.round((bh / bw) * 100) / 100;
+      result.modelAspect = frame.width > 0 ? Math.round((frame.height / frame.width) * 100) / 100 : null;
+      if (result.modelAspect) {
+        const ratio = result.referenceAspect / result.modelAspect;
+        if (ratio > 1.06) hints.push(`taller (or narrower): the reference is ${result.referenceAspect}x as tall as wide, the model ${result.modelAspect}x`);
+        else if (ratio < 0.94) hints.push(`wider (or shorter): the reference is ${result.referenceAspect}x as tall as wide, the model ${result.modelAspect}x`);
+      }
     }
-    if (result.missing.length) hints.push(`add material at ${result.missing.slice(0, 3).join(', ')}`);
-    if (result.extra.length) hints.push(`remove material at ${result.extra.slice(0, 3).join(', ')}`);
+    const where = focus ? ' of the zoomed region' : '';
+    if (result.missing.length) hints.push(`add material at ${result.missing.slice(0, 3).join(', ')}${where}`);
+    if (result.extra.length) hints.push(`remove material at ${result.extra.slice(0, 3).join(', ')}${where}`);
     result.hints = hints.length ? hints : ['the silhouettes agree'];
+    const grid = drawGrid(refTile, basis, tileFrame);
+    drawGrid(modelTile, basis, tileFrame);
+    if (grid) result.grid = grid.text;
+    if (focus) result.look = 'zoomed: the silhouette overlay only judges the outline - compare the features (eyes, mouth, fingers, hair locks) in the outlines tile and read their positions off the grid';
     results.push(result);
     const diffTile = { img: diffImg, width: size, height: size };
     labelTile(refTile, `${ref.view} reference`);
     labelTile(modelTile, `${ref.view} model`);
+    labelTile(outTile, 'outlines');
     labelTile(diffTile, `match ${Math.round(result.match * 100)}%`);
-    tiles.push(refTile, modelTile, diffTile);
+    tiles.push(refTile, modelTile, outTile, diffTile);
   }
-  const grid = tiles.length ? composeGrid(tiles, 3) : null;
+  const grid = tiles.length ? composeGrid(tiles, 4) : null;
   return { views: results, png: grid?.png || null };
 }
 

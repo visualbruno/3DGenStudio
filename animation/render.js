@@ -131,10 +131,13 @@ export function renderTile({
   }
   const depth = new Float32Array(width * height).fill(-Infinity);
   const scale = (size * 0.5) / extent.half;
+  // Depth in pixels too: the shading normal below is built from screen-space
+  // edges, and a depth left in metres (1/scale of x and y) tilted every normal
+  // toward the camera - all shading came out flat.
   const toScreen = (p) => [
     (p[0] - extent.cx) * scale + width / 2,
     height / 2 - (p[1] - extent.cy) * scale,
-    p[2]
+    p[2] * scale
   ];
 
   // Ground: the row where the ground plane passes under the subject. In a

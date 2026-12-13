@@ -81,7 +81,10 @@ const OP_ALIASES = {
   cube: 'box', cuboid: 'box', ball: 'sphere', revolve: 'lathe', subtract: 'cut', difference: 'cut', boolean_difference: 'cut',
   merge: 'union', combine: 'union', join: 'group', assembly: 'group', copy: 'place', move: 'place', transform: 'place',
   square: 'rect', rectangle: 'rect', cyl: 'cylinder', pipe: 'tube', bisect: 'trim', subdivide: 'smooth', subsurf: 'smooth',
-  linear_array: 'array', radial_array: 'polar', circular_array: 'polar', loft: null
+  linear_array: 'array', radial_array: 'polar', circular_array: 'polar', skin: 'loft',
+  metaball: 'blend', metaballs: 'blend', smooth_union: 'blend', soft_union: 'blend', sdf: 'blend',
+  brush: 'sculpt', strokes: 'sculpt', hands: 'hand', fingers: 'hand', eyes: 'eye',
+  eyeball: 'eye', hairstyle: 'hair', locks: 'hair', strands: 'hair'
 };
 const FIELD_ALIASES = {
   position: 'at', pos: 'at', translate: 'at', location: 'at', offset_by: 'at', rotation: 'rotate', rot: 'rotate',

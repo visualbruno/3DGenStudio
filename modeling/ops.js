@@ -14,15 +14,24 @@
 // APPEARANCE fields (name / color / roughness / metallic / output). A shape no
 // other op uses is an output PART of the model; `output` overrides that.
 import {
-  AXES, PROFILE_VIEWS, VIEW_BASES, add, alignZ, applyPoint, axisFromZ, basisMatrix, dedupePoints,
+  AXES, PROFILE_VIEWS, VIEW_BASES, add, alignZ, applyPoint, axisFromZ, basisMatrix, cross, dedupePoints,
   determinant3, dot, isIdentity, length, multiply, normalize, pathFrames, placement,
   rotation, signedVolume, smoothCurve, sub, translation
 } from './geom.js';
+import {
+  blendField, closestSurfacePoint, extractSurface, fieldNormal, lazyField, meshDistanceField, sculptField,
+  sdfCappedCone, sdfForest, sdfRoundBox, sdfRoundCone, sdfSphere, sdfStroke, sdfTorusZ, sdfTransform, sdfTube, sdfUnion,
+  traceRay
+} from './sdf.js';
+import { HAND_POSES, handFields, hairFields } from './character.js';
 
 // ---- field types ------------------------------------------------------------
 
 const isNumLike = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '');
 const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every(isNumLike);
+export const SECTION_KEYS = ['at', 'size', 'radius', 'square', 'rotate'];
+export const BRUSHES = ['add', 'carve', 'inflate', 'flatten', 'smooth'];
+export const STROKE_KEYS = ['brush', 'points', 'radius', 'amount', 'strength', 'smooth', 'taper'];
 const isPoints = (v, n, min) => Array.isArray(v) && v.length >= min && v.every(p => isVec(p, n));
 
 export const TYPES = {
@@ -39,9 +48,26 @@ export const TYPES = {
   points3: { doc: '[[x, y, z], ...]', check: v => isPoints(v, 3, 2) },
   numbers: { doc: 'number or [number per point]', check: v => isNumLike(v) || (Array.isArray(v) && v.length > 0 && v.every(isNumLike)) },
   faces: { doc: '[[i, j, k(, l...)], ...]', check: v => Array.isArray(v) && v.length > 0 && v.every(f => Array.isArray(f) && f.length >= 3 && f.every(i => Number.isInteger(i) && i >= 0)) },
-  color: { doc: '"#rrggbb" or [r, g, b] 0..1', check: v => (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v.trim())) || (Array.isArray(v) && v.length === 3 && v.every(x => typeof x === 'number')) },
+  color: { doc: '"#rrggbb" or [r, g, b] 0..1', check: v => (typeof v === 'string' && /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.test(v.trim())) || (Array.isArray(v) && v.length === 3 && v.every(x => typeof x === 'number')) },
   ref: { doc: 'op id', check: v => typeof v === 'string' && v.trim() !== '' },
   refs: { doc: '[op id, ...]', check: v => Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string' && x.trim() !== '') },
+  sections: {
+    doc: '[{"at": [x, y, z], "size": [w, d]} or {"at": [x, y, z], "radius": r}, ...] - 2 or more; each may add "square" 0..1 and "rotate" degrees',
+    check: v => Array.isArray(v) && v.length >= 2 && v.every(sec => sec && typeof sec === 'object' && !Array.isArray(sec)
+      && isVec(sec.at, 3) && (isVec(sec.size, 2) || isNumLike(sec.radius))
+      && Object.keys(sec).every(key => SECTION_KEYS.includes(key))
+      && (sec.square === undefined || isNumLike(sec.square)) && (sec.rotate === undefined || isNumLike(sec.rotate)))
+  },
+  strokes: {
+    doc: '[{"brush": "carve", "points": [[x, y], ...], "radius": r}, ...] - brush add|carve|inflate|flatten|smooth; points in the view\'s two world coordinates (or [x, y, z]); may add "amount" (metres: ridge height, groove depth, swell), "strength" 0..1 (flatten, smooth), "smooth" (default true) and "taper" (thin ends)',
+    check: v => Array.isArray(v) && v.length > 0 && v.length <= 200 && v.every(st => st && typeof st === 'object' && !Array.isArray(st)
+      && BRUSHES.includes(st.brush) && isNumLike(st.radius)
+      && Array.isArray(st.points) && st.points.length >= 1 && st.points.length <= 400
+      && (st.points.every(p => isVec(p, 2)) || st.points.every(p => isVec(p, 3)))
+      && Object.keys(st).every(key => STROKE_KEYS.includes(key))
+      && (st.amount === undefined || isNumLike(st.amount)) && (st.strength === undefined || isNumLike(st.strength))
+      && (st.smooth === undefined || typeof st.smooth === 'boolean') && (st.taper === undefined || typeof st.taper === 'boolean'))
+  },
   enum: { doc: '', check: () => true }
 };
 
@@ -80,9 +106,22 @@ const PATH_PLACE = {
 
 // ---- shape values -------------------------------------------------------------
 
-export function shapeOf(solids = [], surfaces = []) {
-  return { kind: 'shape', solids: solids.filter(Boolean), surfaces: surfaces.filter(Boolean) };
+// `pieces` (optional): differently coloured sub-parts of one shape - an eye's
+// white, iris, pupil and lids. The shape's solids hold all of them (other ops
+// see one shape); as an output it becomes one part per piece. Placement,
+// copies, mirror and group keep the pieces; booleans and blends merge them.
+export function shapeOf(solids = [], surfaces = [], field = null, pieces = null) {
+  return { kind: 'shape', solids: solids.filter(Boolean), surfaces: surfaces.filter(Boolean), field, pieces: pieces && pieces.length ? pieces : null };
 }
+
+const piecesOf = shapes => shapes.flatMap(sh => sh.pieces || []);
+const mapPieces = (shape, fn) => (shape.pieces ? shape.pieces.map(pc => ({ ...pc, solids: pc.solids.map(fn) })) : null);
+
+// A shape may carry an exact distance FIELD (sdf.js) next to its mesh:
+// primitives make one, and placement, mirror, copies and unions keep it. blend
+// uses it instead of querying the mesh (~40x cheaper). Any op that reshapes
+// geometry (cut, smooth, taper...) simply makes a shape without one.
+const fieldOf = (shapes) => (shapes.every(sh => sh.field && !sh.surfaces.length) && shapes.length ? sdfUnion(shapes.map(sh => sh.field)) : null);
 
 function transformSurface(surface, m) {
   const p = surface.positions;
@@ -101,7 +140,7 @@ function transformSurface(surface, m) {
 
 export function transformShape(shape, m) {
   if (isIdentity(m)) return shape;
-  return shapeOf(shape.solids.map(s => s.transform(m)), shape.surfaces.map(s => transformSurface(s, m)));
+  return shapeOf(shape.solids.map(s => s.transform(m)), shape.surfaces.map(s => transformSurface(s, m)), shape.field ? sdfTransform(shape.field, m) : null, mapPieces(shape, s => s.transform(m)));
 }
 
 function unionSolids(k, solids) {
@@ -116,12 +155,14 @@ function copiesOf(k, shape, matrices) {
   if (matrices.length === 1) return transformShape(shape, matrices[0]);
   const solids = [];
   const surfaces = [];
+  const copies = [];
   for (const m of matrices) {
     const copy = transformShape(shape, m);
     solids.push(...copy.solids);
     surfaces.push(...copy.surfaces);
+    copies.push(copy);
   }
-  return shapeOf([unionSolids(k, solids)], surfaces);
+  return shapeOf([unionSolids(k, solids)], surfaces, fieldOf(copies), piecesOf(copies));
 }
 
 /** Apply the PLACE_FIELDS of an op. */
@@ -259,7 +300,9 @@ export const FAMILIES = [
   { id: 'solids', title: 'Profile to solid', blurb: 'Turn a profile (or a path) into a closed solid.' },
   { id: 'primitives', title: 'Primitives', blurb: 'Ready-made solids, centred on the origin unless placed.' },
   { id: 'combine', title: 'Combine, repeat', blurb: 'Booleans, copies and symmetry. Booleans need closed solids.' },
-  { id: 'deform', title: 'Deform', blurb: 'Bend, twist, taper and smooth a shape.' }
+  { id: 'deform', title: 'Deform', blurb: 'Bend, twist, taper and smooth a shape.' },
+  { id: 'organic', title: 'Organic', blurb: 'Creatures, characters, cloth: blend melts shapes into one smooth body like clay; loft skins a stack of cross-sections (torsos, sleeves, robes, boots).' },
+  { id: 'character', title: 'Characters', blurb: 'Detail for creatures and characters: sculpt draws brush strokes on a surface (faces, folds, creases); hand, eye and hair build those parts whole from a few settings - never a sphere for a hand.' }
 ];
 
 export const OPS = {};
@@ -467,16 +510,43 @@ op('lathe', {
     return shapeOf([local.transform(axisFromZ(a.axis))]);
   }
 });
+/**
+ * One value per path point from a number or a list, interpolated linearly by
+ * distance ALONG the path. `controls` = the indices of the given points in a
+ * smoothed path (one value per given point); otherwise the list is spread over
+ * the whole length (or used as is when it has one value per point).
+ */
+function perPoint(value, pts, controls = null) {
+  const count = pts.length;
+  if (!Array.isArray(value)) return Array.from({ length: count }, () => value);
+  if (value.length === 1 || count === 1) return Array.from({ length: count }, () => value[0]);
+  if (value.length === count) return value.slice();
+  const along = [0];
+  for (let i = 1; i < count; i += 1) along.push(along[i - 1] + length(sub(pts[i], pts[i - 1])));
+  const knots = controls && controls.length === value.length
+    ? controls.map(i => along[Math.min(count - 1, i)])
+    : value.map((_, m) => (along[count - 1] * m) / (value.length - 1));
+  return along.map((d) => {
+    let m = 0;
+    while (m < knots.length - 2 && d > knots[m + 1]) m += 1;
+    const span = knots[m + 1] - knots[m];
+    const f = span > 1e-12 ? Math.max(0, Math.min(1, (d - knots[m]) / span)) : 0;
+    return value[m] + (value[m + 1] - value[m]) * f;
+  });
+}
+
 op('tube', {
   family: 'solids', makes: 'shape', place: true,
-  summary: 'round tube along a path or through points (pipes, cables, handles, legs, rails); radius may change per point',
+  summary: 'tube along a path or through points (pipes, cables, handles, limbs, tails, horns); radius may change per point, aspect flattens it to an oval',
   fields: {
     path: opt('ref', null, 'path id', { kinds: ['path'] }),
     points: opt('points3', null, '[[x, y, z], ...] instead of a path'),
     smooth: opt('bool', false, 'curve through the points'),
     closed: opt('bool', false, 'loop back to the first point (a ring)'),
     samples: opt('int', 8, 'curve points per span when smooth'),
-    radius: req('numbers', 'radius, or one radius per path point'),
+    radius: req('numbers', 'radius, or one radius per given point (blended smoothly between them)'),
+    aspect: opt('numbers', 1, 'oval cross-section: its height / width, or one per given point. The height runs along world up (front-to-back for a vertical tube): 0.5 = a tube flattened top to bottom'),
+    roll: opt('number', 0, 'turn the oval around the path, degrees'),
     segments: opt('int', 16, 'segments around the tube'),
     ...PLACE_FIELDS, ...LOOK_FIELDS
   },
@@ -484,17 +554,23 @@ op('tube', {
     const path = resolvePath(ctx, a);
     const pts = path.points;
     if (pts.length < 2) throw new Error('a tube needs at least 2 path points');
-    const radii = Array.isArray(a.radius)
-      ? pts.map((_, i) => a.radius[Math.min(a.radius.length - 1, Math.round(i * (a.radius.length - 1) / Math.max(1, pts.length - 1)))])
-      : pts.map(() => a.radius);
+    // A smoothed path keeps the given points at every `samples`-th index.
+    const controls = a.points && a.smooth && !a.path ? a.points.map((_, m) => m * Math.max(1, a.samples || 8)) : null;
+    const radii = perPoint(a.radius, pts, controls);
+    const aspects = perPoint(a.aspect, pts, controls);
     if (radii.some(r => !(r > 0))) throw new Error('radius must be positive');
+    if (aspects.some(r => !(r > 0))) throw new Error('aspect must be positive');
     const n = Math.max(3, a.segments);
+    const roll = (a.roll || 0) * Math.PI / 180;
     const frames = pathFrames(pts, path.closed);
     const rings = frames.map((f, i) => {
       const ring = [];
       for (let j = 0; j < n; j += 1) {
         const ang = (2 * Math.PI * j) / n;
-        ring.push(add(f.p, add(f.n.map(x => x * Math.cos(ang) * radii[i]), f.b.map(x => x * Math.sin(ang) * radii[i]))));
+        // (u, v) on the oval: u across (b), v along the frame normal (n, ~up).
+        const u0 = Math.sin(ang) * radii[i], v0 = Math.cos(ang) * radii[i] * aspects[i];
+        const u = u0 * Math.cos(roll) - v0 * Math.sin(roll), v = u0 * Math.sin(roll) + v0 * Math.cos(roll);
+        ring.push(add(f.p, add(f.n.map(x => x * v), f.b.map(x => x * u))));
       }
       return ring;
     });
@@ -502,7 +578,8 @@ op('tube', {
     const triangles = [];
     for (let j = 0; j < n; j += 1) edges.push([j, (j + 1) % n]);
     for (let j = 1; j < n - 1; j += 1) triangles.push([0, j, j + 1]);
-    return shapeOf([sweepRings(k, rings, path.closed, { edges, triangles }, 'the tube')]);
+    const round = aspects.every(v => Math.abs(v - 1) < 1e-9);
+    return shapeOf([sweepRings(k, rings, path.closed, { edges, triangles }, 'the tube')], [], round ? sdfTube(pts, radii, path.closed) : null);
   }
 });
 op('sweep', {
@@ -560,14 +637,14 @@ op('box', {
   build(a, k) {
     const [x, y, z] = a.size;
     if (!(x > 0 && y > 0 && z > 0)) throw new Error('size must be positive');
-    if (!(a.radius > 0)) return shapeOf([k.Manifold.cube([x, y, z], true)]);
+    if (!(a.radius > 0)) return shapeOf([k.Manifold.cube([x, y, z], true)], [], sdfRoundBox([x / 2, y / 2, z / 2], 0));
     const r = Math.min(a.radius, x / 2, y / 2, z / 2) * 0.999;
     const ball = k.Manifold.sphere(r, Math.max(8, a.segments));
     const corners = [];
     for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
       corners.push(ball.translate([sx * (x / 2 - r), sy * (y / 2 - r), sz * (z / 2 - r)]));
     }
-    return shapeOf([k.Manifold.hull(corners)]);
+    return shapeOf([k.Manifold.hull(corners)], [], sdfRoundBox([x / 2, y / 2, z / 2], r));
   }
 });
 const cylinderBuild = (defaultTop) => (a, k) => {
@@ -575,7 +652,8 @@ const cylinderBuild = (defaultTop) => (a, k) => {
   const top = a.radius_top ?? defaultTop ?? a.radius;
   if (top < 0) throw new Error('radius_top cannot be negative');
   const seg = axisSegment(a, a.height);
-  return shapeOf([k.Manifold.cylinder(seg.length, a.radius, top, Math.max(3, a.segments), true).transform(seg.matrix)]);
+  const field = sdfTransform(sdfCappedCone([0, 0, -seg.length / 2], [0, 0, seg.length / 2], a.radius, Math.max(top, 1e-6)), seg.matrix);
+  return shapeOf([k.Manifold.cylinder(seg.length, a.radius, top, Math.max(3, a.segments), true).transform(seg.matrix)], [], field);
 };
 op('cylinder', {
   family: 'primitives', makes: 'shape', place: true,
@@ -605,7 +683,7 @@ op('sphere', {
   fields: { radius: req('number', 'radius'), segments: SEGMENTS, ...PLACE_FIELDS, ...LOOK_FIELDS },
   build(a, k) {
     if (!(a.radius > 0)) throw new Error('radius must be positive');
-    return shapeOf([k.Manifold.sphere(a.radius, Math.max(8, a.segments))]);
+    return shapeOf([k.Manifold.sphere(a.radius, Math.max(8, a.segments))], [], sdfSphere(a.radius));
   }
 });
 op('capsule', {
@@ -629,7 +707,7 @@ op('capsule', {
       p0 = dir.map(v => -v * half); p1 = dir.map(v => v * half);
     }
     const seg = Math.max(8, a.segments);
-    return shapeOf([k.Manifold.hull([k.Manifold.sphere(a.radius, seg).translate(p0), k.Manifold.sphere(r2, seg).translate(p1)])]);
+    return shapeOf([k.Manifold.hull([k.Manifold.sphere(a.radius, seg).translate(p0), k.Manifold.sphere(r2, seg).translate(p1)])], [], sdfRoundCone(p0, p1, a.radius, r2));
   }
 });
 op('torus', {
@@ -644,7 +722,8 @@ op('torus', {
   build(a, k) {
     if (!(a.tube > 0 && a.radius > a.tube)) throw new Error('need 0 < tube < radius');
     const ring = k.CrossSection.circle(a.tube, Math.max(3, a.tube_segments)).translate([a.radius, 0]);
-    return shapeOf([ring.revolve(Math.max(3, a.segments), a.angle).transform(axisFromZ(a.axis))]);
+    const full = Math.abs(Math.abs(a.angle) - 360) < 1e-6;
+    return shapeOf([ring.revolve(Math.max(3, a.segments), a.angle).transform(axisFromZ(a.axis))], [], full ? sdfTransform(sdfTorusZ(a.radius, a.tube), axisFromZ(a.axis)) : null);
   }
 });
 op('plane', {
@@ -689,7 +768,7 @@ op('union', {
   summary: 'merge shapes into one solid',
   fields: { of: req('refs', 'shape ids', { kinds: ['shape'] }), ...PLACE_FIELDS, ...LOOK_FIELDS },
   build(a, k) {
-    return shapeOf([unionSolids(k, a.of.flatMap(solidsOf))], a.of.flatMap(s => s.surfaces));
+    return shapeOf([unionSolids(k, a.of.flatMap(solidsOf))], a.of.flatMap(s => s.surfaces), fieldOf(a.of));
   }
 });
 op('cut', {
@@ -735,7 +814,7 @@ op('group', {
   family: 'combine', makes: 'shape', place: true,
   summary: 'keep shapes together as one part without merging them (no boolean)',
   fields: { of: req('refs', 'shape ids', { kinds: ['shape'] }), ...PLACE_FIELDS, ...LOOK_FIELDS },
-  build(a) { return shapeOf(a.of.flatMap(s => s.solids), a.of.flatMap(s => s.surfaces)); }
+  build(a) { return shapeOf(a.of.flatMap(s => s.solids), a.of.flatMap(s => s.surfaces), fieldOf(a.of), piecesOf(a.of)); }
 });
 op('place', {
   family: 'combine', makes: 'shape', place: true,
@@ -757,9 +836,9 @@ op('mirror', {
     const t = [0, 0, 0];
     t['xyz'.indexOf(a.axis)] = 2 * a.offset;
     const m = multiply(translation(t), [s[0], 0, 0, 0, 0, s[1], 0, 0, 0, 0, s[2], 0, 0, 0, 0, 1]);
-    const mirrored = shapeOf(a.of.solids.map(x => x.mirror(AXES[a.axis]).translate(t)), a.of.surfaces.map(x => transformSurface(x, m)));
+    const mirrored = shapeOf(a.of.solids.map(x => x.mirror(AXES[a.axis]).translate(t)), a.of.surfaces.map(x => transformSurface(x, m)), a.of.field ? sdfTransform(a.of.field, m) : null, mapPieces(a.of, x => x.mirror(AXES[a.axis]).translate(t)));
     if (!a.keep) return mirrored;
-    return shapeOf([unionSolids(k, [...solidsOf(a.of), ...solidsOf(mirrored)])], [...a.of.surfaces, ...mirrored.surfaces]);
+    return shapeOf([unionSolids(k, [...solidsOf(a.of), ...solidsOf(mirrored)])], [...a.of.surfaces, ...mirrored.surfaces], fieldOf([a.of, mirrored]), piecesOf([a.of, mirrored]));
   }
 });
 op('array', {
@@ -903,6 +982,586 @@ op('smooth', {
     });
     if (!solids.length) throw new Error(`"${ctx.refName('of')}" has no solid to smooth`);
     return shapeOf(solids, a.of.surfaces);
+  }
+});
+
+// -- organic --
+
+/** Triangle arrays of a closed solid. */
+function solidArrays(solid) {
+  const mesh = solid.getMesh();
+  const stride = mesh.numProp;
+  const count = mesh.vertProperties.length / stride;
+  const positions = new Float64Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    positions[i * 3] = mesh.vertProperties[i * stride];
+    positions[i * 3 + 1] = mesh.vertProperties[i * stride + 1];
+    positions[i * 3 + 2] = mesh.vertProperties[i * stride + 2];
+  }
+  return { positions, indices: Uint32Array.from(mesh.triVerts) };
+}
+
+/** A cheap fingerprint of triangle arrays (FNV-1a over float bits and indices). */
+function fingerprint(arrays) {
+  let h = 0x811c9dc5;
+  const mix = (v) => { h ^= v; h = Math.imul(h, 0x01000193) >>> 0; };
+  const bits = new Uint32Array(Float32Array.from(arrays.positions).buffer);
+  mix(bits.length); mix(arrays.indices.length);
+  for (let i = 0; i < bits.length; i += 1) mix(bits[i]);
+  for (let i = 0; i < arrays.indices.length; i += 1) mix(arrays.indices[i]);
+  return h.toString(36);
+}
+
+// Blends are the slow op (~0.5-2 s): every model_ops call recompiles the whole
+// document, so a field mesh whose inputs and settings did not change is reused.
+// Blend, sculpt, hand and hair share the cache.
+const BLEND_CACHE = new Map();
+const BLEND_CACHE_SIZE = 32;
+
+/**
+ * Mesh a distance field into one closed solid, cached under `key`. A surface
+ * too big for its detail is retried coarser (with a warning, replayed on
+ * cache hits). Returns { solid, cell }.
+ */
+function meshField(k, ctx, { key, makeField, cell, what }) {
+  let cached = BLEND_CACHE.get(key);
+  if (cached) {
+    BLEND_CACHE.delete(key); // refresh its place in the LRU order
+  } else {
+    const field = makeField();
+    const warnings = [...(field.warnings || [])];
+    let c = cell;
+    let surface;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        surface = extractSurface(field, { cell: c, maxCells: 300000, lipschitz: field.lipschitz || 1 });
+        break;
+      } catch (err) {
+        if (attempt >= 3 || !/more than/.test(err.message)) throw err;
+        c *= 1.6;
+        warnings.push(`${what} was too big for its detail: coarsened to ${c.toFixed(4)} m`);
+      }
+    }
+    if (!surface.indices.length) throw new Error(`${what} is empty (are the inputs thinner than the detail?)`);
+    // A plain grid surface carries many tiny triangles on flat stretches;
+    // simplifying within a tenth of a cell keeps the shape and drops ~80%.
+    const solid = solidFromTriangles(k, surface.positions, surface.indices, what).simplify(c * 0.1);
+    cached = { ...solidArrays(solid), cell: c, warnings };
+    if (BLEND_CACHE.size >= BLEND_CACHE_SIZE) BLEND_CACHE.delete(BLEND_CACHE.keys().next().value);
+  }
+  BLEND_CACHE.set(key, cached);
+  for (const w of cached.warnings) ctx.warn(w);
+  ctx.note?.({ detail: Number(cached.cell.toFixed(4)) });
+  return { solid: solidFromTriangles(k, cached.positions, cached.indices, what), cell: cached.cell };
+}
+
+/** The grid size for a field mesh: asked for, or `auto`; never finer than longest / 600. */
+function detailFor(ctx, longest, asked, auto) {
+  const floor = longest / 600;
+  if (asked > 0) {
+    if (asked < floor) {
+      ctx.warn(`detail ${asked} is too fine for a ${longest.toFixed(2)} m shape: used ${floor.toFixed(4)}`);
+      return floor;
+    }
+    return asked;
+  }
+  return Math.min(0.03, Math.max(0.0008, floor, auto));
+}
+
+op('blend', {
+  family: 'organic', makes: 'shape', place: true,
+  summary: 'melt shapes together like clay into ONE smooth solid: the joins round over `radius` (a body from capsules, spheres, tubes and lofts; limbs flowing into a torso, a muzzle into a head, fingers into a hand). Inputs are any closed solids. carve digs shapes out smoothly (eye sockets, mouth, navel). Blend the big masses; keep thin details (antlers, straps, buttons) as separate parts, or blend them separately with a finer detail',
+  fields: {
+    of: req('refs', 'shape ids to melt together', { kinds: ['shape'] }),
+    radius: opt('number', 0.02, 'how far the blending reaches, metres. About half the thinner joined radius looks natural (an arm of radius 0.04 into a torso: 0.02-0.03); 0 = a plain union'),
+    carve: opt('refs', null, 'shape ids dug out smoothly', { kinds: ['shape'] }),
+    carve_radius: opt('number', null, 'rounding of the carved edges (default: radius)'),
+    detail: opt('number', null, 'surface grid size, metres (default: longest side / 160). Smaller = finer and slower; a part thinner than 2x detail breaks up'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const radius = Math.max(0, a.radius || 0);
+    const carveRadius = Math.max(0, a.carve_radius ?? radius);
+    const describe = (shape, field, i) => {
+      const solid = requireSolid(k, shape, ctx.refName(field, i), field === 'of' ? 'blend' : 'carve');
+      const area = solid.surfaceArea();
+      return {
+        id: ctx.refName(field, i),
+        arrays: solidArrays(solid),
+        box: solid.boundingBox(),
+        // ~ the thickness of the part: 2r for a long tube, 1.33r for a ball.
+        thickness: area > 0 ? (4 * solid.volume()) / area : 0,
+        field: shape.field && !shape.surfaces.length ? shape.field : null
+      };
+    };
+    const inputs = a.of.map((shape, i) => describe(shape, 'of', i));
+    const carves = (a.carve || []).map((shape, i) => describe(shape, 'carve', i));
+    let longest = 0;
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const inp of inputs) {
+      for (let c = 0; c < 3; c += 1) { min[c] = Math.min(min[c], inp.box.min[c]); max[c] = Math.max(max[c], inp.box.max[c]); }
+    }
+    for (let c = 0; c < 3; c += 1) longest = Math.max(longest, max[c] - min[c]);
+    const cell = detailFor(ctx, longest, a.detail, Math.max(0.0015, longest / 160));
+    for (const inp of inputs) {
+      if (inp.thickness < 2 * cell) ctx.warn(`"${inp.id}" (~${inp.thickness.toFixed(3)} m thick) is thinner than 2x detail (${(2 * cell).toFixed(3)} m): it may break up - lower detail or keep it out of the blend`);
+    }
+    const fieldFor = inp => inp.field || meshDistanceField(inp.arrays.positions, inp.arrays.indices);
+    const makeField = () => blendField(inputs.map(fieldFor), radius, carves.map(fieldFor), carveRadius);
+    const key = ['blend', radius, carveRadius, cell, ...inputs.map(inp => fingerprint(inp.arrays)), '|', ...carves.map(c => fingerprint(c.arrays))].join(',');
+    const { solid } = meshField(k, ctx, { key, makeField, cell, what: 'the blend' });
+    // Its own exact field, so a blend can melt into a bigger blend (a hand
+    // made fine, then blended into the arm) without a mesh query.
+    const b = solid.boundingBox();
+    return shapeOf([solid], [], lazyField({ min: b.min, max: b.max }, makeField));
+  }
+});
+
+/** Centripetal Catmull-Rom through packed vectors; the first 3 numbers (a position) set the spacing. */
+function interpolateStations(values, samples, smooth) {
+  const n = values.length;
+  const dim = values[0].length;
+  const out = [];
+  const at = i => values[Math.max(0, Math.min(n - 1, i))];
+  const dist = (p, q) => Math.max(Math.sqrt(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])), 1e-6);
+  for (let i = 0; i < n - 1; i += 1) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    for (let s = 0; s < samples; s += 1) {
+      const f = s / samples;
+      if (!smooth || n < 3) {
+        out.push(p1.map((v, c) => v + (p2[c] - v) * f));
+        continue;
+      }
+      const t0 = 0, t1 = dist(p0, p1), t2 = t1 + dist(p1, p2), t3 = t2 + dist(p2, p3);
+      const t = t1 + (t2 - t1) * f;
+      const point = [];
+      for (let c = 0; c < dim; c += 1) {
+        const a1 = ((t1 - t) * p0[c] + (t - t0) * p1[c]) / (t1 - t0);
+        const a2 = ((t2 - t) * p1[c] + (t - t1) * p2[c]) / (t2 - t1);
+        const a3 = ((t3 - t) * p2[c] + (t - t2) * p3[c]) / (t3 - t2);
+        const b1 = ((t2 - t) * a1 + (t - t0) * a2) / (t2 - t0);
+        const b2 = ((t3 - t) * a2 + (t - t1) * a3) / (t3 - t1);
+        point.push(((t2 - t) * b1 + (t - t1) * b2) / (t2 - t1));
+      }
+      out.push(point);
+    }
+  }
+  out.push(values[n - 1].slice());
+  return out;
+}
+
+/** A unit outline (fits [-0.5, 0.5]^2) from a profile: its largest loop, resampled counter-clockwise from angle 0. */
+function unitOutline(cs, count, ctx) {
+  const polys = cs.toPolygons();
+  if (!polys.length) throw new Error('the profile is empty');
+  const area = poly => poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+  let loop = polys.reduce((best, p) => (Math.abs(area(p)) > Math.abs(area(best)) ? p : best), polys[0]).map(p => [p[0], p[1]]);
+  if (polys.length > 1) ctx.warn('loft uses only the outer outline of the profile (holes and extra loops are ignored)');
+  if (area(loop) < 0) loop = loop.reverse();
+  const b = cs.bounds();
+  const cu = (b.min[0] + b.max[0]) / 2, cv = (b.min[1] + b.max[1]) / 2;
+  const su = (b.max[0] - b.min[0]) || 1, sv = (b.max[1] - b.min[1]) || 1;
+  loop = loop.map(([u, v]) => [(u - cu) / su, (v - cv) / sv]);
+  // Start at the point nearest angle 0 (+u), so every section lines up.
+  let start = 0;
+  let bestAng = Infinity;
+  loop.forEach(([u, v], i) => { const ang = Math.abs(Math.atan2(v, u)); if (ang < bestAng) { bestAng = ang; start = i; } });
+  loop = [...loop.slice(start), ...loop.slice(0, start)];
+  const lengths = [0];
+  for (let i = 1; i <= loop.length; i += 1) {
+    const p = loop[i - 1], q = loop[i % loop.length];
+    lengths.push(lengths[i - 1] + Math.hypot(q[0] - p[0], q[1] - p[1]));
+  }
+  const total = lengths[lengths.length - 1];
+  const out = [];
+  let seg = 0;
+  for (let j = 0; j < count; j += 1) {
+    const d = (total * j) / count;
+    while (seg < loop.length - 1 && lengths[seg + 1] < d) seg += 1;
+    const p = loop[seg], q = loop[(seg + 1) % loop.length];
+    const f = (d - lengths[seg]) / ((lengths[seg + 1] - lengths[seg]) || 1);
+    out.push([p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]);
+  }
+  return out;
+}
+
+/** Closed ring mesh: side quads between consecutive rings plus a cap at each end. */
+function loftSolid(k, rings, startCap, endCap, what) {
+  const n = rings[0].length;
+  const positions = [];
+  for (const ring of rings) for (const p of ring) positions.push(p[0], p[1], p[2]);
+  const indices = [];
+  for (let i = 0; i < rings.length - 1; i += 1) {
+    const a = i * n, b = (i + 1) * n;
+    for (let j = 0; j < n; j += 1) {
+      const s = j, e = (j + 1) % n;
+      indices.push(a + s, b + s, b + e, a + s, b + e, a + e);
+    }
+  }
+  const last = (rings.length - 1) * n;
+  for (const [x, y, z] of startCap) indices.push(x, y, z);
+  for (const [x, y, z] of endCap) indices.push(last + x, last + z, last + y);
+  return solidFromTriangles(k, positions, Uint32Array.from(indices), what);
+}
+
+op('loft', {
+  family: 'organic', makes: 'shape', place: true,
+  summary: 'a smooth skin through a stack of cross-sections, in order (torsos, necks, bottles, boots, bell sleeves, skirts, robes, horns). Each section is an oval of size [w, d] (or radius) centred at `at`; square rounds it toward a box. Sections lie perpendicular to the line through their centres, so a bent stack makes a bent limb; axis "y" keeps them flat (a skirt). w runs horizontally; d is front-to-back for an upright loft, up-down for a sideways one. hollow makes a thin open shell: cloth',
+  fields: {
+    sections: req('sections', 'the cross-sections, in order along the shape'),
+    axis: oneOf(['path', 'x', 'y', 'z'], 'path', 'sections perpendicular to the line through their centres (path), or lying flat across a world axis'),
+    profile: opt('ref', null, 'a profile used as every section\'s outline instead of an oval (scaled to each size)', { kinds: ['profile'] }),
+    smooth: opt('bool', true, 'curve through the sections (false = straight between them)'),
+    hollow: opt('number', 0, 'wall thickness: a thin shell, open at the ends named by `open` (sleeves, skirts, robes, cups, boots)'),
+    open: oneOf(['both', 'start', 'end'], 'both', 'with hollow: which ends are open'),
+    segments: opt('int', 32, 'points around each section'),
+    samples: opt('int', 6, 'in-between sections per gap when smooth'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const n = Math.max(6, Math.min(256, a.segments));
+    const outline = a.profile ? unitOutline(a.profile, n, ctx) : null;
+    const stations = interpolateStations(
+      a.sections.map(sec => [...sec.at, sec.size[0], sec.size[1], sec.square, sec.rotate]),
+      Math.max(1, Math.min(32, a.samples)),
+      a.smooth
+    );
+    const centers = stations.map(st => st.slice(0, 3));
+    for (let i = 1; i < centers.length; i += 1) {
+      if (length(sub(centers[i], centers[i - 1])) < 1e-9) throw new Error('two sections share the same centre: give each its own `at`');
+    }
+    let frames;
+    if (a.axis === 'path') {
+      frames = pathFrames(centers, false);
+    } else {
+      const t = AXES[a.axis];
+      const nrm = a.axis === 'y' ? [0, 0, 1] : [0, 1, 0];
+      const b = cross(t, nrm);
+      frames = centers.map(p => ({ p, t, n: nrm, b }));
+    }
+    // 2-D outline of one station, counter-clockwise in (u = along b, v = along n).
+    const shape2d = (st, inset) => {
+      const w = Math.max(1e-4, st[3] - 2 * inset), d = Math.max(1e-4, st[4] - 2 * inset);
+      const sq = Math.max(0, Math.min(1, st[5]));
+      const rot = st[6] * Math.PI / 180;
+      const pts = [];
+      for (let j = 0; j < n; j += 1) {
+        let u, v;
+        if (outline) {
+          [u, v] = outline[j];
+        } else {
+          const ang = (2 * Math.PI * j) / n;
+          const e = 2 / (2 + 8 * sq); // superellipse: square 0 = oval, 1 = rounded box
+          const c = Math.cos(ang), s2 = Math.sin(ang);
+          u = 0.5 * Math.sign(c) * Math.abs(c) ** e;
+          v = 0.5 * Math.sign(s2) * Math.abs(s2) ** e;
+        }
+        u *= w; v *= d;
+        pts.push([u * Math.cos(rot) - v * Math.sin(rot), u * Math.sin(rot) + v * Math.cos(rot)]);
+      }
+      return pts;
+    };
+    const ringsOf = (inset, shift = {}) => stations.map((st, i) => {
+      const f = frames[i];
+      let p = f.p;
+      if (i === 0 && shift.start) p = add(p, f.t.map(x => x * shift.start));
+      if (i === stations.length - 1 && shift.end) p = add(p, f.t.map(x => x * shift.end));
+      return shape2d(st, inset).map(([u, v]) => add(p, add(f.b.map(x => x * u), f.n.map(x => x * v))));
+    });
+    const capOf = (st, inset) => k.triangulate([shape2d(st, inset)]).map(tri => [tri[0], tri[1], tri[2]]);
+    const first = stations[0], lastSt = stations[stations.length - 1];
+    const outer = loftSolid(k, ringsOf(0), capOf(first, 0), capOf(lastSt, 0), 'the loft');
+    if (!(a.hollow > 0)) return shapeOf([outer]);
+    // Shell = outer minus an inner loft inset by the wall: pushed past the open
+    // ends (so they cut through), pulled back by the wall at a closed end.
+    const wall = a.hollow;
+    const openStart = a.open === 'both' || a.open === 'start';
+    const openEnd = a.open === 'both' || a.open === 'end';
+    const inner = loftSolid(
+      k,
+      ringsOf(wall, { start: openStart ? -2 * wall - 1e-3 : wall, end: openEnd ? 2 * wall + 1e-3 : -wall }),
+      capOf(first, wall), capOf(lastSt, wall), 'the inside of the loft'
+    );
+    const shell = outer.subtract(inner);
+    if (shell.isEmpty()) throw new Error('hollow is thicker than the sections: nothing is left');
+    return shapeOf([shell]);
+  }
+});
+
+// -- characters --
+
+// The two world coordinates a view shows (screen right, screen up): front / back
+// [x, y], left / right [z, y], top / bottom [x, z]. The third is the depth.
+export const VIEW_PLANES = { front: [0, 1], back: [0, 1], left: [2, 1], right: [2, 1], top: [0, 2], bottom: [0, 2] };
+
+/** Points along a polyline about every `step` (the ends kept). */
+function resample(points, step) {
+  if (points.length < 2) return points.map(p => p.slice());
+  const out = [points[0].slice()];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1], b = points[i];
+    const d = Math.hypot(...a.map((v, c) => b[c] - v));
+    const n = Math.max(1, Math.ceil(d / step));
+    for (let j = 1; j <= n; j += 1) out.push(a.map((v, c) => v + ((b[c] - v) * j) / n));
+  }
+  return out;
+}
+
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const meanOf = list => list.reduce((acc, p) => acc.map((v, c) => v + p[c] / list.length), [0, 0, 0]);
+
+/**
+ * Sculpt strokes -> field brushes: every stroke point is projected onto the
+ * surface along the view (2-D points) or pulled onto it (3-D points), then the
+ * brush is built around those surface points and their normals.
+ */
+function strokeBrushes(base, strokes, view, box, cell) {
+  const basis = VIEW_BASES[view];
+  const [ui, vi] = VIEW_PLANES[view];
+  const di = 3 - ui - vi;
+  const sign = basis.toward[di] > 0 ? 1 : -1;
+  const longest = Math.max(...box.max.map((v, i) => v - box.min[i]));
+  const margin = 0.05 * longest + 4 * cell;
+  const start = sign > 0 ? box.max[di] + margin : box.min[di] - margin;
+  const dir = [0, 0, 0];
+  dir[di] = -sign;
+  const maxT = box.max[di] - box.min[di] + 2 * margin;
+  const h = cell * 0.5;
+  const brushes = [];
+  const warnings = [];
+  strokes.forEach((st, si) => {
+    const r = st.radius;
+    if (!(r > 0)) throw new Error(`stroke ${si + 1}: radius must be positive`);
+    const is3d = st.points[0].length === 3;
+    let ctrl = st.points;
+    if (st.smooth && ctrl.length >= 3) ctrl = smoothCurve(ctrl, { closed: false, samples: 6 });
+    const samples = resample(ctrl, Math.max(cell, r * 0.4));
+    const pts = [], nrm = [], along = [];
+    let missed = 0;
+    samples.forEach((q, j) => {
+      let S;
+      if (is3d) S = closestSurfacePoint(base, q, h);
+      else {
+        const o = [0, 0, 0];
+        o[ui] = q[0]; o[vi] = q[1]; o[di] = start;
+        const hit = traceRay(base, o, dir, maxT, cell * 0.05);
+        if (hit.hit) S = hit.point;
+        else if (hit.distance < r) S = closestSurfacePoint(base, hit.point, h);
+        else { missed += 1; return; }
+      }
+      const n = fieldNormal(base, S, h);
+      if (!n) { missed += 1; return; }
+      pts.push(S); nrm.push(n); along.push(samples.length > 1 ? j / (samples.length - 1) : 0.5);
+    });
+    if (missed) warnings.push(`stroke ${si + 1} (${st.brush}): ${missed} of ${samples.length} points miss the shape seen from the ${view} and were skipped - check them against the compare_to_reference grid`);
+    if (!pts.length) return;
+    const radii = along.map(u => (st.taper && pts.length > 1 ? r * (0.25 + 0.75 * Math.sin(Math.PI * u)) : r));
+    if (st.brush === 'add' || st.brush === 'carve') {
+      // A tube of the brush radius, sunk so it rises `amount` above the surface
+      // (add), or held above it so it digs `amount` deep (carve).
+      const amount = st.amount ?? r * 0.5;
+      const out = st.brush === 'add' ? -1 : 1;
+      const centres = pts.map((p, j) => add(p, nrm[j].map(x => x * out * (radii[j] - (amount * radii[j]) / r))));
+      brushes.push({ type: st.brush, tool: sdfStroke(centres, radii), k: r * (st.brush === 'add' ? 0.5 : 0.35) });
+    } else {
+      const area = sdfStroke(pts, radii);
+      if (st.brush === 'inflate') brushes.push({ type: 'inflate', area, radius: r, amount: st.amount ?? r * 0.3 });
+      else if (st.brush === 'smooth') brushes.push({ type: 'smooth', area, radius: r, strength: clamp01(st.strength ?? 0.6) });
+      else {
+        const P = meanOf(pts);
+        const N = normalize(meanOf(nrm));
+        const spread = Math.max(...pts.map(p => Math.abs(dot(sub(p, P), N))));
+        brushes.push({ type: 'flatten', area, radius: r, strength: clamp01(st.strength ?? 1), plane: [...P, ...N], spread });
+      }
+    }
+  });
+  if (!brushes.length) throw new Error(`no stroke touches the shape seen from the ${view} (check the points against the compare_to_reference grid)`);
+  return { brushes, warnings };
+}
+
+op('sculpt', {
+  family: 'character', makes: 'shape', place: true,
+  summary: 'brush strokes on a shape, like clay: add raises a ridge (one point: a bump), carve digs a groove (one point: a dent), inflate swells an area (negative amount: deflates), flatten planes it, smooth softens it. A stroke is DRAWN IN A VIEW: its points are the two world coordinates that view shows ([x, y] front/back, [z, y] left/right, [x, z] top/bottom) - read them off the grid of compare_to_reference - and are projected onto the surface from that side, so depth is never needed. For faces (mouth line, lips, eyelid creases, brows, nostrils, cheekbones), muscles, knuckles, cloth folds, cracks, strands in a hair mass. Strokes apply in order; the result is one smooth solid. Sculpt the shape that is the part (a body blend, a head): sculpting it again replaces nothing - add strokes to the same op',
+  fields: {
+    of: req('ref', 'the shape to sculpt (any closed solid: a blend, a head, a loft)', { kinds: ['shape'] }),
+    view: oneOf(PROFILE_VIEWS, 'front', 'the side the strokes are drawn from (they land on the surface facing it)'),
+    strokes: req('strokes', 'the brush strokes, in order'),
+    detail: opt('number', null, 'surface grid size, metres (default: from the smallest brush radius). Smaller = finer and slower'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const solid = requireSolid(k, a.of, ctx.refName('of'), 'sculpt');
+    const arrays = solidArrays(solid);
+    const box = solid.boundingBox();
+    const longest = Math.max(...box.max.map((v, i) => v - box.min[i]));
+    const minR = Math.min(...a.strokes.map(st => st.radius));
+    if (!(minR > 0)) throw new Error('every stroke needs a positive radius');
+    const cell = detailFor(ctx, longest, a.detail, Math.min(longest / 160, minR / 1.6));
+    if (minR < 1.5 * cell) ctx.warn(`a stroke radius of ${minR} is under 1.5x the detail (${cell.toFixed(4)} m): it may barely show - widen the stroke or lower detail`);
+    const baseField = a.of.field && !a.of.surfaces.length ? a.of.field : null;
+    const makeField = () => {
+      const base = baseField || meshDistanceField(arrays.positions, arrays.indices);
+      const { brushes, warnings } = strokeBrushes(base, a.strokes, a.view, box, cell);
+      return { ...sculptField(base, brushes), warnings };
+    };
+    const key = ['sculpt', a.view, cell, fingerprint(arrays), JSON.stringify(a.strokes)].join(',');
+    const { solid: out } = meshField(k, ctx, { key, makeField, cell, what: 'the sculpt' });
+    const b = out.boundingBox();
+    return shapeOf([out], [], lazyField({ min: b.min, max: b.max }, makeField));
+  }
+});
+
+op('hand', {
+  family: 'character', makes: 'shape', place: true,
+  summary: 'a whole hand - palm, jointed fingers and an opposable thumb - as one smooth solid, the WRIST at the origin (at = the wrist point). pose sets the gesture; curl, spread and thumb fine-tune it; direction and palm turn it (fingers on a knee: direction [0, -0.6, 1], palm [0, -1, 0]). Model the left hand (+X side) and mirror x for the right. Keep it a separate part overlapping the forearm (a sleeve or bracer hides the join): a coarse body blend would melt the fingers',
+  fields: {
+    side: oneOf(['left', 'right'], 'left', 'the character\'s own side (decides where the thumb is)'),
+    pose: oneOf(Object.keys(HAND_POSES), 'relaxed', 'the gesture: relaxed, open, flat, fist, point, grip (round a handle) or rest (lying on a knee or a table)'),
+    length: opt('number', 0.19, 'wrist to the tip of the middle finger (an adult ~0.19 m)'),
+    width: opt('number', null, 'across the knuckles (default 0.45 x length)'),
+    thickness: opt('number', null, 'palm thickness (default 0.33 x width)'),
+    fingers: opt('int', 4, 'fingers besides the thumb (3 for a cartoon hand)'),
+    curl: opt('numbers', null, 'bend 0 (straight) .. 1 (fist): one number, or [thumb, index, middle, ring, little]; overrides the pose'),
+    spread: opt('number', null, 'degrees between neighbouring fingers; overrides the pose'),
+    thumb: opt('number', null, 'thumb opening 0 (along the palm) .. 1 (wide open); overrides the pose'),
+    direction: opt('vec3', [0, -1, 0], 'where the fingers point (default down: a hanging arm)'),
+    palm: opt('vec3', null, 'the way the palm faces (default toward the body: -x for a left hand)'),
+    finger_radius: opt('number', null, 'finger thickness (default from the width): larger for chunky, stylised hands'),
+    detail: opt('number', null, 'surface grid size (default from the finger radius)'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const pose = HAND_POSES[a.pose] || HAND_POSES.relaxed;
+    if (!(a.length > 0)) throw new Error('length must be positive');
+    const width = a.width > 0 ? a.width : a.length * 0.45;
+    const params = {
+      side: a.side, direction: a.direction, palm: a.palm || (a.side === 'right' ? [1, 0, 0] : [-1, 0, 0]),
+      length: a.length, width, thickness: a.thickness > 0 ? a.thickness : width * 0.33, fingers: a.fingers,
+      curl: a.curl ?? pose.curl, spread: a.spread ?? pose.spread, thumb: a.thumb ?? pose.thumb, fingerRadius: a.finger_radius
+    };
+    const hand = handFields(params);
+    const cell = detailFor(ctx, a.length * 1.2, a.detail, hand.cell);
+    const makeField = () => blendField(hand.fields, hand.radius);
+    const { solid } = meshField(k, ctx, { key: ['hand', cell, JSON.stringify(params)].join(','), makeField, cell, what: 'the hand' });
+    const b = solid.boundingBox();
+    return shapeOf([solid], [], lazyField({ min: b.min, max: b.max }, makeField));
+  }
+});
+
+const EYE_DEFAULTS = { white: [0.95, 0.94, 0.91], iris: [0.29, 0.42, 0.54], pupil: [0.05, 0.05, 0.06], lid: [0.79, 0.6, 0.48] };
+
+op('eye', {
+  family: 'character', makes: 'shape', place: true,
+  summary: 'an eyeball with iris, pupil and eyelids, centred on the origin and looking toward +Z (look turns it). Each piece is its own coloured part: <id>_white, <id>_iris, <id>_pupil, <id>_lids. Sink it into the head (or into a carved socket) so only the front shows between the lids; model the left eye (+X) and mirror x. Use it for every character with visible eyes',
+  fields: {
+    radius: req('number', 'eyeball radius (a human ~0.012 m; stylised and creature eyes bigger)'),
+    look: opt('vec3', [0, 0, 1], 'gaze direction'),
+    iris: opt('number', 0.5, 'iris radius / eyeball radius (big for cartoon eyes)'),
+    pupil: opt('number', 0.45, 'pupil radius / iris radius'),
+    open: opt('number', 0.7, 'lid opening 0 (closed) .. 1 (wide)'),
+    lids: opt('bool', true, 'add eyelids'),
+    lid_thickness: opt('number', null, 'eyelid thickness (default 0.14 x radius)'),
+    tilt: opt('number', 0, 'slant of the opening, degrees (positive: outer corner up, for the +X eye)'),
+    iris_color: opt('color', null, 'iris colour (default blue-grey)'),
+    pupil_color: opt('color', null, 'pupil colour (default near black)'),
+    lid_color: opt('color', null, 'eyelid colour: the skin colour'),
+    segments: opt('int', 32, 'smoothness'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k) {
+    const r = a.radius;
+    if (!(r > 0)) throw new Error('radius must be positive');
+    const seg = Math.max(12, a.segments);
+    const irisF = Math.max(0.05, Math.min(0.95, a.iris));
+    const pupilF = Math.max(0.05, Math.min(0.95, a.pupil));
+    const cap = (rr, frac) => k.Manifold.sphere(rr, seg).trimByPlane([0, 0, 1], rr * Math.cos(Math.asin(frac)));
+    const pieces = [
+      { suffix: 'white', solids: [k.Manifold.sphere(r, seg)], color: a.color || EYE_DEFAULTS.white },
+      { suffix: 'iris', solids: [cap(r * 1.012, irisF)], color: a.iris_color || EYE_DEFAULTS.iris },
+      { suffix: 'pupil', solids: [cap(r * 1.022, irisF * pupilF)], color: a.pupil_color || EYE_DEFAULTS.pupil }
+    ];
+    if (a.lids) {
+      const t = a.lid_thickness > 0 ? a.lid_thickness : r * 0.14;
+      const inner = r * 1.03;
+      const shell = k.Manifold.sphere(inner + t, seg).subtract(k.Manifold.sphere(inner, seg));
+      const open = clamp01(a.open);
+      const up = (6 + 46 * open) * Math.PI / 180, lo = (4 + 34 * open) * Math.PI / 180;
+      // Each lid: the shell above (below) a plane through the centre tilted
+      // to the opening angle, and only the front of it.
+      const upper = shell.trimByPlane([0, Math.cos(up), -Math.sin(up)], 0).trimByPlane([0, 0, 1], -0.25 * r);
+      const lower = shell.trimByPlane([0, -Math.cos(lo), -Math.sin(lo)], 0).trimByPlane([0, 0, 1], -0.25 * r);
+      const lids = [upper, lower].filter(x => !x.isEmpty()).map(x => (a.tilt ? x.rotate([0, 0, a.tilt]) : x));
+      if (lids.length) pieces.push({ suffix: 'lids', solids: lids, color: a.lid_color || EYE_DEFAULTS.lid });
+    }
+    const zA = normalize(a.look, [0, 0, 1]);
+    let xA = cross([0, 1, 0], zA);
+    xA = length(xA) < 1e-6 ? [1, 0, 0] : normalize(xA);
+    const m = basisMatrix(xA, cross(zA, xA), zA);
+    const oriented = pieces.map(pc => ({ ...pc, solids: pc.solids.map(s => s.transform(m)) }));
+    return shapeOf([unionSolids(k, oriented.flatMap(pc => pc.solids))], [], sdfSphere(r), oriented);
+  }
+});
+
+op('hair', {
+  family: 'character', makes: 'shape', place: true,
+  summary: 'a head of hair made of locks: flat tapered strands grow from the skull (an ellipsoid at center with radius), flow away from the parting, hug the head, then fall; the face (toward +Z) stays clear unless fringe. One smooth solid. Long, short, wavy, with bangs; several hair ops with different settings make layered styles (a short top + long back). Give avoid the neck, shoulders and body so long hair rests on them',
+  fields: {
+    center: req('vec3', 'centre of the skull'),
+    radius: req('scale', 'skull radius, or [x, y, z] radii (the cranium, not the jaw)'),
+    length: req('numbers', 'lock length in metres: one number, or [front, sides, back]'),
+    count: opt('int', 44, 'number of locks (more = finer strands; 20-90)'),
+    width: opt('number', null, 'lock width at the root (default 0.42 x radius): wide locks overlap into a mass with grooves; narrow ones read as strands'),
+    thickness: opt('number', 0.38, 'lock thickness / width: 1 = round, 0.3 = flat ribbons'),
+    taper: opt('number', 0.35, 'width at the tip / at the root (small = pointed tips)'),
+    part: oneOf(['center', 'side', 'none'], 'center', 'parting: center, side, or none (combed back from the crown)'),
+    fringe: opt('number', 0, 'bang length over the forehead (0 = the locks sweep away from the face)'),
+    hairline: opt('number', 0.45, 'forehead hairline height, as a fraction of the skull radius above its centre (lower = less forehead)'),
+    volume: opt('number', null, 'gap between scalp and locks (default 0.06 x radius): fuller hair'),
+    wave: opt('number', 0, 'side-to-side wave amplitude, metres (0 = straight; ~0.3 x width = wavy, more = curly). All locks wave together, like real wavy hair'),
+    waves: opt('number', 3, 'waves along the back length'),
+    spread: opt('number', 0.3, 'how far the ends fan out below the head (0..1; above 0.5 the ends separate into loose, messy strands)'),
+    flip: opt('number', 0, 'the ends curl outward (+) or inward (-), metres'),
+    avoid: opt('refs', null, 'shapes the locks stay outside of (neck, shoulders, body)', { kinds: ['shape'] }),
+    cap: opt('bool', true, 'a smooth shell over the scalp under the locks'),
+    merge: opt('number', null, 'how much neighbouring locks melt together (default 0.12 x width = separate, readable locks; leave it unset for strands - 0.2 x width and more melts them into one lumpy mass)'),
+    seed: opt('int', 1, 'another number = a different random arrangement'),
+    detail: opt('number', null, 'surface grid size (default from the lock thickness)'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const R = Array.isArray(a.radius) ? a.radius : [a.radius, a.radius, a.radius];
+    if (R.some(v => !(v > 0))) throw new Error('radius must be positive');
+    const rMean = (R[0] + R[1] + R[2]) / 3;
+    const given = Array.isArray(a.length) ? a.length : [a.length];
+    const lengths = given.length === 1 ? [given[0], given[0], given[0]]
+      : given.length === 2 ? [given[0], (given[0] + given[1]) / 2, given[1]] : given.slice(0, 3);
+    if (lengths.some(v => !(v >= 0)) || !lengths.some(v => v > 0)) throw new Error('length must be positive');
+    const width = a.width > 0 ? a.width : rMean * 0.42;
+    const thickness = Math.max(0.1, Math.min(1, a.thickness));
+    const params = {
+      center: a.center, radii: R, lengths, count: Math.max(4, Math.min(240, Math.round(a.count))), width, thickness,
+      taper: Math.max(0.02, Math.min(1, a.taper)), part: a.part, fringe: Math.max(0, a.fringe || 0),
+      hairline: Math.max(-0.6, Math.min(0.95, a.hairline)), volume: a.volume > 0 ? a.volume : rMean * 0.06,
+      wave: Math.max(0, a.wave || 0), waves: a.waves, spread: clamp01(a.spread), flip: a.flip || 0, seed: a.seed, cap: a.cap
+    };
+    const avoidSolids = (a.avoid || []).map((sh, i) => ({ shape: sh, solid: requireSolid(k, sh, ctx.refName('avoid', i), 'avoid') }));
+    const avoidArrays = avoidSolids.map(x => solidArrays(x.solid));
+    const merge = a.merge ?? width * 0.12;
+    const longest = Math.max(2 * Math.max(...R) + 2 * width, Math.max(...lengths) + 2 * R[1]);
+    const cell = detailFor(ctx, longest, a.detail, Math.max(0.0008, (width * thickness) / 3.3));
+    const makeField = () => {
+      const avoid = avoidSolids.map((x, i) => (x.shape.field && !x.shape.surfaces.length ? x.shape.field : meshDistanceField(avoidArrays[i].positions, avoidArrays[i].indices)));
+      const hair = hairFields({ ...params, avoid, minThickness: 2.2 * cell });
+      if (!hair.groups.length) throw new Error('no lock found room on the scalp: lower hairline or lengthen the hair');
+      const locks = sdfForest(hair.groups, merge);
+      const field = hair.cap ? blendField([locks, hair.cap], merge) : locks;
+      // The cap's hairline edge bends the field a little: skip blocks more carefully.
+      return { ...field, lipschitz: 1.5 };
+    };
+    const key = ['hair', cell, merge, JSON.stringify(params), ...avoidArrays.map(fingerprint)].join(',');
+    const { solid } = meshField(k, ctx, { key, makeField, cell, what: 'the hair' });
+    const b = solid.boundingBox();
+    return shapeOf([solid], [], lazyField({ min: b.min, max: b.max }, makeField));
   }
 });
 

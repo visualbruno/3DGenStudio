@@ -11,7 +11,7 @@ import { Buffer } from 'node:buffer';
 import { findProjectAsset } from '../client.js';
 import { encodePng, downscaleRgba } from '../../vfx/png.js';
 import {
-  applyEdits, compareWithReferences, compileModel, decodeImage, modelChecks, modelingGuide, MODEL_FORMAT,
+  applyEdits, compareWithReferences, compileModel, decodeImage, focusBox, modelChecks, modelingGuide, MODEL_FORMAT,
   readModelDoc, REFERENCE_VIEWS, renderModel, summarizeCompile, vocabularyLine, writeModelGlb
 } from '../../modeling/index.js';
 import { imageSilhouette } from '../../modeling/reference.js';
@@ -82,7 +82,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
     title: 'Modeling guide',
     description: 'The modeling vocabulary and conventions: every op with its fields and defaults, units and axes, how parts work, the recommended workflow and an example. Read it once before your first model_ops call.',
     inputSchema: {
-      topic: z.string().optional().describe('all (default), conventions, profiles, paths, solids, primitives, combine, deform, workflow or example')
+      topic: z.string().optional().describe('all (default), conventions, profiles, paths, solids, primitives, combine, deform, organic, character, workflow or example')
     },
     annotations: { readOnlyHint: true }
   }, async ({ topic } = {}) => ({ content: [{ type: 'text', text: modelingGuide(topic || 'all') }] }));
@@ -215,31 +215,35 @@ export function registerModelingTools(server, { api, notifyMutation }) {
 
   server.registerTool('view_model', {
     title: 'View the model',
-    description: 'SEE the model draft from chosen views. highlight dims every other part; show also draws helper ops (shapes used by other ops, e.g. the tool of a cut) in magenta - use it to debug a cut that removed nothing.',
+    description: 'SEE the model draft from chosen views. focus zooms onto some ops (a face, a hand) so small details fill the tiles; grid prints world coordinates on the straight views (the numbers sculpt strokes take); highlight dims every other part; show also draws helper ops (shapes used by other ops, e.g. the tool of a cut) in magenta - use it to debug a cut that removed nothing.',
     inputSchema: {
       draftId: z.string(),
       ...renderArgs,
+      focus: z.array(z.string()).optional().describe('Op ids or part names to zoom onto (any built shape, also ones melted into a blend)'),
+      grid: z.boolean().optional().describe('Draw world-coordinate grid lines with labels'),
       highlight: z.array(z.string()).optional().describe('Part ids to emphasise'),
       show: z.array(z.string()).optional().describe('Helper op ids to draw too'),
       size: z.number().int().min(160).max(640).optional().describe('Tile size in pixels (default 320)')
     },
     annotations: { readOnlyHint: true }
-  }, richHandler(async ({ draftId, views, mode, highlight, show, size }) => {
+  }, richHandler(async ({ draftId, views, mode, focus, grid, highlight, show, size }) => {
     const draft = await getDraft(draftId);
     const compiled = await compileModel(draft.doc, { show: show || [] });
-    const view = renderModel(compiled, { views, mode, highlight, extras: compiled.extras, size });
+    const view = renderModel(compiled, { views, mode, highlight, extras: compiled.extras, size, focus: focusBox(compiled, focus), grid: Boolean(grid) });
     return { json: { draft: draftRef(draft), ...summarizeCompile(compiled) }, images: [view?.png] };
   }));
 
   server.registerTool('compare_to_reference', {
     title: 'Compare with the references',
-    description: 'Compare the model\'s silhouette with each reference image from the same side. Per view: reference | model | overlay (green = both, RED = in the reference but missing from the model -> add material there, BLUE = extra in the model -> remove it), a match score (0..1), proportions and plain-language hints. Shapes are compared at the same size, so it judges shape and proportion, not absolute size.',
+    description: 'Compare the model with each reference image from the same side. Per view, 4 tiles: the reference and the model with a grid of WORLD coordinates (read positions off it: where an eye, a mouth corner, a knuckle is - sculpt strokes and placements take those numbers), the model\'s part outlines drawn over the reference (yellow = silhouette, cyan = edges between parts: do eyes, hands, belt sit where the picture has them?), and the silhouette overlay (green = both, RED = in the reference but missing from the model -> add material there, BLUE = extra in the model -> remove it), with a match score (0..1), proportions and plain-language hints. focus zooms every tile onto some ops (the head, a hand) at full image resolution - use it for every detail pass. The fit is by the whole silhouette, so match the block-out before zooming.',
     inputSchema: {
       draftId: z.string(),
-      views: z.array(z.enum(REFERENCE_VIEWS)).optional().describe('Which references (default all)')
+      views: z.array(z.enum(REFERENCE_VIEWS)).optional().describe('Which references (default all)'),
+      focus: z.array(z.string()).optional().describe('Op ids or part names to zoom onto (any built shape, also ones melted into a blend)'),
+      size: z.number().int().min(192).max(512).optional().describe('Tile size in pixels (default 256; 384 is good with focus)')
     },
     annotations: { readOnlyHint: true }
-  }, richHandler(async ({ draftId, views }) => {
+  }, richHandler(async ({ draftId, views, focus, size }) => {
     const draft = await getDraft(draftId);
     const refs = draft.references.filter(r => !views || views.includes(r.view));
     if (!refs.length) return { json: { draft: draftRef(draft), note: 'No reference images to compare with.' } };
@@ -249,7 +253,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       loaded.push({ view: ref.view, assetId: ref.assetId, image: r.decoded });
     }
     const compiled = await compileModel(draft.doc);
-    const result = compareWithReferences(compiled, loaded);
+    const result = compareWithReferences(compiled, loaded, { focus: focusBox(compiled, focus), size: size || (focus?.length ? 384 : 256) });
     return { json: { draft: draftRef(draft), views: result.views }, images: [result.png] };
   }));
 

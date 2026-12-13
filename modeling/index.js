@@ -20,12 +20,37 @@ export { OPS, OP_NAMES, FAMILIES } from './ops.js';
 export { evaluateExpression } from './expr.js';
 
 /**
+ * The world box around some ops or parts (for focus: zoomed views and
+ * comparisons). Any shape op counts - also helpers no part shows (a hand
+ * melted into a body still has its own bounds). Throws on an unknown id.
+ */
+export function focusBox(compiled, ids) {
+  if (!ids || !ids.length) return null;
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const unknown = [];
+  for (const id of ids) {
+    const op = compiled.ops.find(r => r.id === id && r.ok && r.bounds);
+    const parts = compiled.parts.filter(pt => pt.id === id || pt.source === id);
+    const boxes = op ? [op.bounds] : parts.map(pt => pt.bounds);
+    if (!boxes.length) { unknown.push(id); continue; }
+    for (const b of boxes) {
+      min = min.map((v, c) => Math.min(v, b.min[c]));
+      max = max.map((v, c) => Math.max(v, b.max[c]));
+    }
+  }
+  if (unknown.length) throw new Error(`focus: no built shape named ${unknown.map(u => `"${u}"`).join(', ')} (use op ids or part names from the last report)`);
+  return { min, max };
+}
+
+/**
  * The compact result a tool returns after a compile: what the AI needs to
  * decide its next step, without the whole op table (inspect_model has that).
  */
 export function summarizeCompile(compiled) {
   const problems = compiled.ops.filter(r => !r.ok).map(r => ({ id: r.id, op: r.op, error: r.error }));
   const warnings = compiled.ops.filter(r => r.warnings?.length).map(r => ({ id: r.id, warnings: r.warnings }));
+  // Blends report the grid size they used (the AI tunes `detail` from it).
+  const blends = compiled.ops.filter(r => r.ok && r.detail).map(r => ({ id: r.id, detail: r.detail, ...(r.ms ? { ms: r.ms } : {}) }));
   return {
     name: compiled.doc.name,
     ops: compiled.doc.ops.length,
@@ -34,7 +59,8 @@ export function summarizeCompile(compiled) {
     size: compiled.size,
     bounds: compiled.bounds,
     ...(problems.length ? { problems } : {}),
-    ...(warnings.length ? { warnings } : {})
+    ...(warnings.length ? { warnings } : {}),
+    ...(blends.length ? { blends } : {})
   };
 }
 

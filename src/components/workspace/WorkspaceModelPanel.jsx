@@ -232,6 +232,11 @@ export default function WorkspaceModelPanel({
         <span className="workspace-hint">
           One object per image, seen straight from that side. A plain or transparent background works best. Left and Right are the object&apos;s own sides.
         </span>
+        {hasFront && !refs.left?.assetId && !refs.right?.assetId && (
+          <span className="workspace-hint workspace-hint--warn">
+            No Left or Right view: the AI will guess how deep the object is. Add a side view for a better match.
+          </span>
+        )}
 
         <AgentProviderField chat={chat} onOpenSettings={onOpenSettings} />
 

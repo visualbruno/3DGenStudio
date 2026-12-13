@@ -294,6 +294,10 @@
   color: var(--error);
 }
 
+.workspace-hint--warn {
+  color: #ffc466;
+}
+
 .workspace-hint--center {
   text-align: center;
 }
