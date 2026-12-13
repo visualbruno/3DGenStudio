@@ -7,7 +7,9 @@
     },
     "class_type": "CLIPLoader",
     "_meta": {
-      "title": "Load CLIP"
+      "title": "Load CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "4": {
@@ -16,7 +18,9 @@
     },
     "class_type": "VAELoader",
     "_meta": {
-      "title": "Load VAE"
+      "title": "Load VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "6": {
@@ -29,7 +33,9 @@
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
-      "title": "CLIP Text Encode (Positive Prompt)"
+      "title": "CLIP Text Encode (Positive Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "7": {
@@ -38,7 +44,9 @@
     },
     "class_type": "RandomNoise",
     "_meta": {
-      "title": "RandomNoise"
+      "title": "RandomNoise",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "22": {
@@ -51,7 +59,9 @@
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
-      "title": "CLIP Text Encode (Negative Prompt)"
+      "title": "CLIP Text Encode (Negative Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "64": {
@@ -60,7 +70,9 @@
     },
     "class_type": "UnetLoaderGGUF",
     "_meta": {
-      "title": "Unet Loader (GGUF)"
+      "title": "Unet Loader (GGUF)",
+      "cnr_id": "ComfyUI-GGUF",
+      "ver": "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
     }
   },
   "65": {
@@ -69,7 +81,9 @@
     },
     "class_type": "PrimitiveInt",
     "_meta": {
-      "title": "Image Resolution"
+      "title": "Width",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "66": {
@@ -81,7 +95,20 @@
     },
     "class_type": "PreviewImage",
     "_meta": {
-      "title": "Preview Image"
+      "title": "Preview Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
+    }
+  },
+  "67": {
+    "inputs": {
+      "value": 1024
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Height",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_16": {
@@ -90,7 +117,9 @@
     },
     "class_type": "KSamplerSelect",
     "_meta": {
-      "title": "KSamplerSelect"
+      "title": "KSamplerSelect",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_17": {
@@ -101,13 +130,15 @@
         0
       ],
       "height": [
-        "65",
+        "67",
         0
       ]
     },
     "class_type": "Flux2Scheduler",
     "_meta": {
-      "title": "Flux2Scheduler"
+      "title": "Flux2Scheduler",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_18": {
@@ -117,14 +148,16 @@
         0
       ],
       "height": [
-        "65",
+        "67",
         0
       ],
       "batch_size": 1
     },
     "class_type": "EmptyFlux2LatentImage",
     "_meta": {
-      "title": "Empty Flux 2 Latent"
+      "title": "Empty Flux 2 Latent",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_15": {
@@ -145,7 +178,9 @@
     },
     "class_type": "CFGGuider",
     "_meta": {
-      "title": "CFGGuider"
+      "title": "CFGGuider",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_20": {
@@ -173,7 +208,9 @@
     },
     "class_type": "SamplerCustomAdvanced",
     "_meta": {
-      "title": "SamplerCustomAdvanced"
+      "title": "SamplerCustomAdvanced",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   },
   "8_19": {
@@ -189,7 +226,9 @@
     },
     "class_type": "VAEDecode",
     "_meta": {
-      "title": "VAE Decode"
+      "title": "VAE Decode",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   }
 }

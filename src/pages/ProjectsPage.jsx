@@ -31,6 +31,19 @@ const PRESETS = [
 
 const CHANGE_LOG_ENTRIES = [
   {
+    version: 'v4.3.0',
+    date: '2026-12-13',
+    items: [
+			'AutoRetopo: Integrated Autoremesher (Quad)',
+			'SetupWizard: Ideogram 4.6 Dev',
+			'SetupWizard: MOSS Image Edit',
+			'SetupWizard: HairDeck',
+			'Tencent Cloud: Added Hunyun 3.6 and removed old versions',
+			'Optimize: Added latest meshoptimizer version with tangents',
+			'ComfyUI: Direct3D-V3 v1.1'
+    ]
+  },
+  {
     version: 'v4.2.3',
     date: '2026-12-06',
     items: [

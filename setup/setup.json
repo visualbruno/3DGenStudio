@@ -626,7 +626,8 @@
 						{ "Node": "6", "Input": "text",  "Name": "Prompt", "Type": "String" },
 						{ "Node": "7",  "Input": "noise_seed",  "Name": "Seed",   "Type": "Number" },
 						{ "Node": "8_17",  "Input": "steps", "Name": "Steps",  "Type": "Number" },
-						{ "Node": "65",  "Input": "value", "Name": "Image Resolution",  "Type": "Number" },
+						{ "Node": "65",  "Input": "value", "Name": "Width",  "Type": "Number" },
+						{ "Node": "67",  "Input": "value", "Name": "Height",  "Type": "Number" },
 						{ "Node": "8_18",  "Input": "batch_size", "Name": "Number of Images to Generate",  "Type": "Number" }
 					],
 					"Outputs": [
@@ -1717,7 +1718,8 @@
 				{ "Node": "5",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
 				{ "Node": "5",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
 				{ "Node": "5",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
-				{ "Node": "5",  "Input": "steps",  "Name": "Steps",   "Type": "Number" }
+				{ "Node": "5",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "4",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
 			],
 			"Outputs": [
 				{ "Node": "6", "Name": "Save Mesh", "Type": "Mesh" }
@@ -1734,7 +1736,8 @@
 				{ "Node": "10",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
 				{ "Node": "10",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
 				{ "Node": "10",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
-				{ "Node": "10",  "Input": "steps",  "Name": "Steps",   "Type": "Number" }
+				{ "Node": "10",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "4",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
 			],
 			"Outputs": [
 				{ "Node": "6", "Name": "Save Mesh", "Type": "Mesh" }
