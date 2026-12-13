@@ -55,6 +55,7 @@
 !batch/
 !animation/
 !agent/
+!modeling/
 !vfxPreview.js
 
 # File-based wiki (resolved against the module dir, not cwd).

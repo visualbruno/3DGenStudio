@@ -18,11 +18,14 @@ export async function cancelAgentRun(runId) {
  * Start a run and feed every event to `onEvent` until the stream ends.
  * `signal` aborts the request - the server then stops the run too.
  */
-export async function runAgentMessage({ projectId, assetId, assetName, message, conversationId, provider }, onEvent, signal) {
+// The body: { projectId, message, conversationId, provider } plus, for
+// "Animate with AI", { assetId, assetName }; for "Model with AI", { mode:
+// 'model', draftId, references, modelName, assetId? }.
+export async function runAgentMessage(body, onEvent, signal) {
   const res = await fetch(`${API_BASE}/agent/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projectId, assetId, assetName, message, conversationId, provider }),
+    body: JSON.stringify(body),
     signal
   })
   if (!res.ok || !res.body) {

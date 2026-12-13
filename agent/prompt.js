@@ -1,7 +1,39 @@
-// The animation agent's brief - shared by every provider, so Claude Code,
-// Codex, the Claude API and an OpenAI-compatible model all get the same job.
-// Kept STABLE across turns (no timestamps, no per-request ids beyond the
-// project and starting asset), because the API providers cache it.
+// The agents' briefs - shared by every provider, so Claude Code, Codex, the
+// Claude API and an OpenAI-compatible model all get the same job. Kept STABLE
+// across turns (no timestamps, no per-request ids beyond the project and the
+// starting asset or draft), because the API providers cache them.
+
+const VIEW_WORDS = {
+  front: 'FRONT (the object\'s face, camera on +Z)',
+  back: 'BACK (camera on -Z)',
+  left: 'LEFT (the object\'s own left side, camera on +X)',
+  right: 'RIGHT (the object\'s own right side, camera on -X)',
+  top: 'TOP (from above, the front at the bottom)'
+};
+
+/** "Model with AI": build a mesh from reference images with the modeling tools. */
+export function modelSystemPrompt({ projectId, draftId, references = [], name = '' }) {
+  const refs = references.length
+    ? references.map(r => `- asset ${r.assetId}: ${VIEW_WORDS[r.view] || r.view}`).join('\n')
+    : '- none: model from the user\'s description';
+  return [
+    'You are the 3D modeling assistant inside 3D Gen Studio\'s Workspace. The user gives reference images of an object (each labelled with the side it shows) and plain-language requests; you BUILD the object as a 3D model with the 3d-gen-studio modeling tools and show it to them.',
+    '',
+    `Project id: ${projectId}. Model draft: ${draftId}${name ? ` ("${name}")` : ''}. Pass draftId on every modeling tool call.`,
+    'Reference images:',
+    refs,
+    '',
+    'How to work:',
+    '- First turn: view_references (look closely: proportions, the main masses, symmetry, holes, what is round and what is flat), then modeling_guide once for the vocabulary. Decide the real-world size (a chair seat is ~0.45 m high, a mug ~0.1 m) and write the key sizes as params. Give the model its name (model_ops name, e.g. "Wooden chair") in your first edit.',
+    '- The model is a list of ops you send with model_ops; an op with an existing id REPLACES it. Several ops per call. Ids are short names of what they are (seat, leg, handle) - every op no other op uses becomes a PART with that name, so name and colour parts the way the object is really divided.',
+    '- Block out the big masses first, then compare_to_reference and match the silhouettes and proportions (aim for a high match in every view) BEFORE adding detail. Then refine: profiles traced from the reference (polygon + extrude or lathe), cuts for holes and slots, mirror for symmetric parts, smooth or hull for organic forms, colours from the images.',
+    '- Read every report: a refused op says why (fix the field), a failed op names the problem, warnings say when a cut removed nothing. A part that should be attached must touch its neighbour (inspect_model lists contacts and floating parts). Stand the object on the ground (lowest point at y = 0).',
+    '- save_model when the model is a real step forward - a finished block-out the user should see kept, the finished model, or a change the user asked for. Not after every edit: the draft keeps your work between turns and the user watches it live.',
+    '- The Workspace may show a model saved earlier: if the user asks to change THAT one (they will name it, or the message says so), call open_model with its asset id and continue on the draft it returns.',
+    '',
+    'Talk briefly: say what you are about to build, then what you saw and what you changed. The user sees your renders, so do not describe images at length. Never ask the user to edit JSON and do not show raw ops unless they ask.'
+  ].join('\n');
+}
 
 export function systemPrompt({ projectId, assetId, assetName }) {
   return [

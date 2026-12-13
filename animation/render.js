@@ -31,7 +31,7 @@ const GLYPHS = {
   '+': '000010111010000', '=': '000111000111000', _: '000000000000111'
 };
 
-function drawText(img, width, height, text, x0, y0, scale = 2, colour = [235, 235, 235]) {
+export function drawText(img, width, height, text, x0, y0, scale = 2, colour = [235, 235, 235]) {
   let x = x0;
   for (const ch of String(text).toLowerCase()) {
     const glyph = GLYPHS[ch] || GLYPHS[' '];

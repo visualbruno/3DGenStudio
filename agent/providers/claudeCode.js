@@ -27,7 +27,7 @@ import { summarizeToolResult, interpretToolResult, AGENT_TOOL_GROUPS } from '../
 
 const PREFIX = 'mcp__genstudio__';
 
-export async function runClaudeCode({ cli, model, system, runId, baseUrl, resumeId, userText, emit, signal }) {
+export async function runClaudeCode({ cli, model, system, runId, baseUrl, resumeId, userText, emit, signal, groups = AGENT_TOOL_GROUPS }) {
   const dir = runDirectory(runId);
   const mcpPath = path.join(dir, 'mcp.json');
   const systemPath = path.join(dir, 'system.txt');
@@ -35,7 +35,7 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
     mcpServers: {
       genstudio: {
         type: 'http',
-        url: `${baseUrl.replace(/\/+$/, '')}/mcp?tools=${AGENT_TOOL_GROUPS.join(',')}`,
+        url: `${baseUrl.replace(/\/+$/, '')}/mcp?tools=${groups.join(',')}`,
         headers: { 'x-genstudio-agent-run': runId }
       }
     }

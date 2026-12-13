@@ -1,4 +1,7 @@
-// "Animate with AI" agent runner - the in-app side of the animation tools.
+// "Animate with AI" / "Model with AI" agent runner - the in-app side of the
+// animation and modeling tools. A run's MODE picks the tool groups and the
+// brief (agent/tools.js AGENT_MODES): animate works on a mesh asset, model
+// builds a model draft from reference images.
 //
 // Five providers, two billing models, one contract:
 //   anthropic   Claude Messages API              API key, per-token
@@ -15,13 +18,14 @@
 //   start {runId, conversationId, provider, model}
 //   text {delta}  turn_end  note {text}
 //   tool {id, name, input}  tool_result {id, name, isError, summary}
-//   image {data, mimeType, tool}  asset {assetId, sourceAssetId, clip, tool}
-//   usage {...}  error {message}  done {conversationId, assetId}
+//   image {data, mimeType, tool}  asset {assetId, sourceAssetId, clip, tool, created?}
+//   draft {draftId, revision, assetId}   (model mode: the draft changed)
+//   usage {...}  error {message}  done {conversationId, assetId, draftId?}
 // Images and new versions from the CLI providers arrive out-of-band through
 // postArtifact (the MCP tools post them, tagged with the run id).
 import { randomUUID } from 'node:crypto';
-import { systemPrompt } from './prompt.js';
-import { openToolSession, interpretToolResult, summarizeToolResult } from './tools.js';
+import { modelSystemPrompt, systemPrompt } from './prompt.js';
+import { agentGroups, openToolSession, interpretToolResult, summarizeToolResult } from './tools.js';
 import { findCli } from './executable.js';
 import { runAnthropic } from './providers/anthropic.js';
 import { runOpenAI } from './providers/openai.js';
@@ -81,7 +85,9 @@ export function postArtifact(runId, payload) {
   if (payload.type === 'image' && typeof payload.data === 'string') {
     run.emit({ type: 'image', data: payload.data, mimeType: payload.mimeType || 'image/png', tool: payload.tool || '' });
   } else if (payload.type === 'asset' && payload.assetId) {
-    run.onAsset({ assetId: payload.assetId, sourceAssetId: payload.sourceAssetId, clip: payload.clip || null, tool: payload.tool || '' });
+    run.onAsset({ assetId: payload.assetId, sourceAssetId: payload.sourceAssetId ?? null, clip: payload.clip || null, tool: payload.tool || '', ...(payload.created ? { created: true } : {}) });
+  } else if (payload.type === 'draft' && payload.draftId) {
+    run.onDraft({ draftId: String(payload.draftId), revision: Number(payload.revision) || 0, assetId: payload.assetId ?? null });
   } else {
     return false;
   }
@@ -99,7 +105,7 @@ export function cancelRun(runId) {
  * Run one user message. `emit(event)` receives the stream; resolves when the
  * run is over (it never throws - failures become an `error` event).
  */
-export async function runAgent({ settings, baseUrl, notifyMutation, projectId, assetId, assetName, message, conversationId, provider, emit }) {
+export async function runAgent({ settings, baseUrl, notifyMutation, projectId, assetId, assetName, message, conversationId, provider, emit, mode = 'animate', draftId = null, references = [], modelName = '' }) {
   sweep();
   const agent = settings?.agent || {};
   const providerId = provider || agent.provider || 'claude_code';
@@ -107,39 +113,58 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
   const runId = randomUUID().replace(/-/g, '').slice(0, 24);
   const controller = new AbortController();
   let conversation = conversationId ? conversations.get(conversationId) : null;
-  if (!conversation || conversation.provider !== providerId) {
+  if (!conversation || conversation.provider !== providerId || (conversation.mode || 'animate') !== mode) {
     conversationId = randomUUID();
-    conversation = { provider: providerId, history: [], resumeId: null, touched: Date.now() };
+    conversation = { provider: providerId, mode, history: [], resumeId: null, touched: Date.now() };
     conversations.set(conversationId, conversation);
   }
   // The Workspace is the source of truth for the current mesh: it follows
   // every new version the agent reports and sends the newest one back.
   let currentAsset = assetId;
+  let currentDraft = draftId;
   const model = agent.models?.[providerId] || def?.defaultModel || '';
+  const groups = agentGroups(mode);
 
   const onAsset = (a) => {
     currentAsset = a.assetId;
     emit({ type: 'asset', ...a });
   };
-  runs.set(runId, { emit, controller, onAsset });
+  const onDraft = (d) => {
+    currentDraft = d.draftId;
+    emit({ type: 'draft', ...d });
+  };
+  runs.set(runId, { emit, controller, onAsset, onDraft });
   emit({ type: 'start', runId, conversationId, provider: providerId, model: model || 'default' });
 
-  const brief = systemPrompt({ projectId, assetId: currentAsset, assetName });
-  const userText = conversation.history.length || conversation.resumeId
-    ? `${message}\n\n(Current mesh asset id: ${currentAsset}.)`
-    : message;
+  const brief = mode === 'model'
+    ? modelSystemPrompt({ projectId, draftId: currentDraft, references, name: modelName })
+    : systemPrompt({ projectId, assetId: currentAsset, assetName });
+  const continuing = conversation.history.length || conversation.resumeId;
+  let userText = message;
+  if (mode === 'model') {
+    const notes = [];
+    // The draft or the references may have changed between turns (the user
+    // picked new images, or started over); a resumed brief would not say so.
+    if (continuing) notes.push(`Model draft: ${currentDraft}.`);
+    if (continuing && references.length) notes.push(`References: ${references.map(r => `${r.view} = asset ${r.assetId}`).join(', ')}.`);
+    if (assetId) notes.push(`The Workspace shows saved model asset ${assetId}${assetName ? ` ("${assetName}")` : ''}.`);
+    if (notes.length) userText = `${message}\n\n(${notes.join(' ')})`;
+  } else if (continuing) {
+    userText = `${message}\n\n(Current mesh asset id: ${currentAsset}.)`;
+  }
 
   let session = null;
   try {
     if (!def) throw new Error(`Unknown provider "${providerId}".`);
     if (def.kind === 'api') {
-      session = await openToolSession({ baseUrl, notifyMutation });
+      session = await openToolSession({ baseUrl, notifyMutation, groups });
       session.runTool = async (id, name, input) => {
         emit({ type: 'tool', id, name, input });
         const result = await session.call(name, input);
         const interpreted = interpretToolResult(name, result);
         for (const img of interpreted.images) emit({ type: 'image', data: img.data, mimeType: img.mimeType, tool: name });
         if (interpreted.asset) onAsset(interpreted.asset);
+        if (interpreted.draft) onDraft(interpreted.draft);
         emit({ type: 'tool_result', id, name, isError: interpreted.isError, summary: summarizeToolResult(name, interpreted) });
         return { result };
       };
@@ -157,7 +182,7 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
       const cli = await findCli(providerId === 'claude_code' ? 'claude' : 'codex', providerId === 'claude_code' ? agent.claudePath : agent.codexPath);
       if (!cli.path) throw new Error(`${def.label} is not installed (${cli.error}).`);
       const run = providerId === 'claude_code' ? runClaudeCode : runCodex;
-      const out = await run({ cli: cli.path, model, system: brief, runId, baseUrl, resumeId: conversation.resumeId, userText, emit, signal: controller.signal });
+      const out = await run({ cli: cli.path, model, system: brief, runId, baseUrl, resumeId: conversation.resumeId, userText, emit, signal: controller.signal, groups });
       conversation.resumeId = out.resumeId || conversation.resumeId;
     }
     if (controller.signal.aborted) emit({ type: 'note', text: 'Stopped.' });
@@ -167,6 +192,6 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
     await session?.close();
     runs.delete(runId);
     conversation.touched = Date.now();
-    emit({ type: 'done', conversationId, assetId: currentAsset });
+    emit({ type: 'done', conversationId, assetId: currentAsset, ...(mode === 'model' ? { draftId: currentDraft } : {}) });
   }
 }

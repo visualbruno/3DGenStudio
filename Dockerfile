@@ -87,6 +87,8 @@ COPY --chown=node:node batch ./batch
 # "Animate with AI" (rig perception, spec compiler, CPU previews), imported by mcp/.
 COPY --chown=node:node animation ./animation
 COPY --chown=node:node agent ./agent
+# "Model with AI": server.js mounts its draft store and mcp/ its tools.
+COPY --chown=node:node modeling ./modeling
 # The particle simulation, and the one place src/ is copied. vfxPreview.js needs
 # it to render an effect server-side with no GPU; the subtree imports nothing
 # but vfx/ and has always run in plain Node. See the same note in

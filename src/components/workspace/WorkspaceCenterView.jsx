@@ -1,5 +1,6 @@
 // Center of the Workspace: the selected history entry, large (an image, or a
 // mesh in an orbitable viewer), with what made it and what can be done next.
+// While "Model with AI" works, its live draft takes the stage instead.
 import { useState } from 'react'
 import { assetUrl } from '../../config'
 import { workflowLabel } from '../../utils/workspaceImage'
@@ -110,8 +111,64 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
   )
 }
 
+/** The Model module's live draft: not an asset, so no history actions. */
+function DraftView({ draft, view, onViewChange }) {
+  const saved = draft.assetId && draft.savedRevision === draft.revision
+  const s = draft.summary || {}
+  return (
+    <div className="workspace-center">
+      <div className="workspace-center__stage workspace-center__stage--mesh">
+        <MeshStage key={draft.id} url={draft.url} view={view} onViewChange={onViewChange} />
+      </div>
+      <div className="workspace-center__info">
+        <div className="workspace-center__meta">
+          <span className={`workspace-center__tag ${saved ? 'workspace-center__tag--generate' : 'workspace-center__tag--draft'}`}>
+            {saved ? 'Draft · saved' : 'Draft · not saved'}
+          </span>
+          <span className="workspace-center__meta-item" title="The model the AI is building">
+            <span className="material-symbols-outlined">shapes</span>
+            {draft.name || 'Model'} · revision {draft.revision}
+          </span>
+          {s.parts > 0 && (
+            <span className="workspace-center__meta-item">
+              <span className="material-symbols-outlined">category</span>
+              {s.parts} part{s.parts === 1 ? '' : 's'}
+            </span>
+          )}
+          {Array.isArray(s.size) && (
+            <span className="workspace-center__meta-item" title="Width x height x depth">
+              <span className="material-symbols-outlined">straighten</span>
+              {s.size.map(v => (Math.round(v * 100) / 100).toString()).join(' × ')} m
+            </span>
+          )}
+          {s.failed > 0 && (
+            <span className="workspace-center__meta-item" title="Ops that failed to build (the AI sees why)">
+              <span className="material-symbols-outlined">warning</span>
+              {s.failed} failed
+            </span>
+          )}
+        </div>
+        <p className="workspace-center__prompt">
+          {saved
+            ? 'The AI keeps working on this draft; it is saved in the history as it is now.'
+            : 'The AI is still working on this model. It goes to the history when the AI saves it - or ask it to save.'}
+        </p>
+        {draft.onHide && (
+          <div className="workspace-center__actions">
+            <button type="button" className="workspace-action-btn" onClick={draft.onHide} title="Show the entry selected in the history">
+              <span className="material-symbols-outlined">history</span>
+              History entry
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function WorkspaceCenterView({
   entry,
+  draft = null,
   sourceEntry,
   emptyTitle,
   emptyText,
@@ -136,6 +193,8 @@ export default function WorkspaceCenterView({
     setView(next)
     writeViewSettings(next)
   }
+
+  if (draft) return <DraftView draft={draft} view={view} onViewChange={changeView} />
 
   if (!entry) {
     return (

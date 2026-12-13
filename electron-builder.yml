@@ -108,6 +108,11 @@ files:
   # loops for the Claude/OpenAI APIs and launchers for Claude Code / Codex.
   # server.js imports it statically - same rule as animation/.
   - agent/**/*
+  # "Model with AI": the modeling vocabulary, compiler (manifold-3d WASM), GLB
+  # writer, CPU renders and reference comparison behind the MCP modeling tools,
+  # plus the draft store server.js mounts. Imported by mcp/ and server.js, so
+  # the whole directory ships - same rule as animation/.
+  - modeling/**/*
   # THE PARTICLE SIMULATION, and the one place src/ ships. The rule everywhere
   # else is that src/ is browser code and only dist/ is packaged - this subtree
   # is the exception because it is provably neither: system.js, emitter.js,

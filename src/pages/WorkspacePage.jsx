@@ -1,5 +1,5 @@
 // "Workspace" project: a single-screen studio. Left, a rail of modules (Image,
-// Mesh, Retopo, UV, Texture, Rig) and the active module's panel; center, the
+// Mesh, Model, Retopo, UV, Texture, Rig, Animate) and the active module's panel; center, the
 // selected result; right, the project's history (WorkspaceHistory table).
 //
 // Each module's panel stays mounted (hidden when another is active).
@@ -18,6 +18,7 @@ import WorkspaceHistoryPanel from '../components/workspace/WorkspaceHistoryPanel
 import WorkspaceCenterView from '../components/workspace/WorkspaceCenterView'
 import WorkspaceRigPanel from '../components/workspace/WorkspaceRigPanel'
 import WorkspaceAnimatePanel from '../components/workspace/WorkspaceAnimatePanel'
+import WorkspaceModelPanel from '../components/workspace/WorkspaceModelPanel'
 import useWorkspaceCloudTasks from '../hooks/useWorkspaceCloudTasks'
 import { useWorkflowJobs } from '../context/WorkflowJobsContext'
 import { useNotifications } from '../context/NotificationContext'
@@ -25,6 +26,7 @@ import { assetUrl } from '../config'
 import { buildImageEditorPath, buildMeshEditorPath } from '../utils/graphHelpers'
 import { createMeshThumbnailFile, createMeshThumbnailFileFromUrl } from '../utils/meshThumbnail'
 import { RETOPO_TOOLS } from '../utils/workspaceRetopo'
+import { modelDraftUrl } from '../utils/workspaceModel'
 import {
   addWorkspaceHistory,
   deleteWorkspaceHistoryEntry,
@@ -114,6 +116,10 @@ export default function WorkspacePage({ project }) {
   const [clipRequest, setClipRequest] = useState(null)
   // Cloud API requests in flight (they have no ComfyUI job to show).
   const [cloudPending, setCloudPending] = useState([])
+  // Model module: the draft the AI is building (shown live in the center while
+  // the module is open), and whether the center shows it or the selected entry.
+  const [modelDraft, setModelDraft] = useState(null)
+  const [showDraft, setShowDraft] = useState(true)
 
   useEffect(() => {
     let cancelled = false
@@ -384,6 +390,30 @@ export default function WorkspacePage({ project }) {
     }
   }, [projectId, handleRunComplete, reportError])
 
+  // Model module: the AI saved its model - the first save is a new asset
+  // (generated from the front reference), later saves are versions of it.
+  const handleModelResult = useCallback(async (ev) => {
+    try {
+      const entries = await addWorkspaceHistory(projectId, [{
+        assetId: ev.assetId,
+        module: 'model',
+        action: ev.created ? 'generate' : 'edit',
+        sourceAssetId: ev.sourceAssetId ?? null,
+        workflowName: 'Model with AI',
+        params: { tool: ev.tool }
+      }])
+      handleRunComplete(entries)
+    } catch (err) {
+      reportError('Could not add the model to the history', err)
+    }
+  }, [projectId, handleRunComplete, reportError])
+
+  const handleModelDraftChange = useCallback((draft) => {
+    setModelDraft(draft)
+    // A new revision brings the draft back into view.
+    if (draft) setShowDraft(true)
+  }, [])
+
   // Image module: the image being edited.
   const loadImageSource = async (load, errorTitle) => {
     setSourceBusy(true)
@@ -439,6 +469,8 @@ export default function WorkspacePage({ project }) {
   // into 3D (as in Tripo); anything else just shows the entry.
   const selectEntry = (entry) => {
     setSelectedEntryId(entry.id)
+    // Clicking the history while modeling shows that entry instead of the draft.
+    if (activeModule === 'model') setShowDraft(false)
     if (activeModule === 'mesh' && entry.asset.type === 'image' && entry.asset.id !== meshSource?.assetId) {
       loadMeshSource(() => sourceFromEntry(entry))
     }
@@ -451,6 +483,7 @@ export default function WorkspacePage({ project }) {
   // Opening the Mesh module with an image selected starts from that image.
   const selectModule = (moduleId) => {
     setActiveModule(moduleId)
+    if (moduleId === 'model') setShowDraft(true)
     if (moduleId === 'mesh' && !meshSource && selectedEntry?.asset.type === 'image') {
       loadMeshSource(() => sourceFromEntry(selectedEntry))
     }
@@ -468,6 +501,8 @@ export default function WorkspacePage({ project }) {
       : null
     if (module === 'mesh') {
       if (original?.asset.type === 'image') loadMeshSource(() => sourceFromEntry(original))
+    } else if (module === 'model') {
+      // The Model module keeps its own references and draft.
     } else if (MESH_MODULES.includes(module)) {
       if (original?.asset.type === 'mesh') setMeshTarget(meshTargetFromAsset(original.asset))
     } else if (entry.action === 'edit') {
@@ -516,6 +551,8 @@ export default function WorkspacePage({ project }) {
             ? { title: 'Rig a character', text: 'Choose a mesh on the left, then Auto Rig.' }
             : activeModule === 'animate'
               ? { title: 'Animate with AI', text: 'Choose a rigged mesh on the left and describe the motion.' }
+              : activeModule === 'model'
+                ? { title: 'Model with AI', text: 'Add reference images on the left and describe the object: the AI builds it from shapes, live, here.' }
       : { title: 'Create your first image!', text: 'Describe it on the left, or import an image to edit it.' }
 
   return (
@@ -562,6 +599,20 @@ export default function WorkspacePage({ project }) {
               onCloudTaskSubmitted={cloudTasks.addTask}
               onGoToImageModule={() => setActiveModule('image')}
               reuse={reuse?.entry.module === 'mesh' ? reuse : null}
+            />
+          </section>
+          <section className="workspace-panel" hidden={activeModule !== 'model'}>
+            <WorkspaceModelPanel
+              projectId={projectId}
+              importers={importers}
+              selectedImageEntry={selectedEntry?.asset.type === 'image' ? selectedEntry : null}
+              selectedModel={selectedEntry?.module === 'model' && selectedEntry.asset.type === 'mesh'
+                ? { assetId: selectedEntry.asset.id, name: selectedEntry.asset.name }
+                : null}
+              onDraftChange={handleModelDraftChange}
+              onResult={handleModelResult}
+              onOpenSettings={() => setShowSettings('agent')}
+              settingsVersion={settingsVersion}
             />
           </section>
           <section className="workspace-panel" hidden={activeModule !== 'retopo'}>
@@ -652,6 +703,9 @@ export default function WorkspacePage({ project }) {
         <main className="workspace-main">
           <WorkspaceCenterView
             entry={selectedEntry}
+            draft={activeModule === 'model' && showDraft && modelDraft?.hasModel
+              ? { ...modelDraft, url: modelDraftUrl(modelDraft.id, modelDraft.revision), onHide: history.length ? () => setShowDraft(false) : null }
+              : null}
             sourceEntry={sourceEntry}
             emptyTitle={historyLoading ? 'Loading…' : emptyState.title}
             emptyText={historyLoading ? '' : emptyState.text}

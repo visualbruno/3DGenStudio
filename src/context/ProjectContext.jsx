@@ -165,6 +165,12 @@ export function ProjectProvider({ children }) {
       } catch {
         return
       }
+      // A "Model with AI" draft got a new revision: only the Workspace's
+      // Model module cares, and no project data changed.
+      if (payload?.type === 'modelDraft') {
+        window.dispatchEvent(new CustomEvent('genstudio:model-draft', { detail: payload }))
+        return
+      }
       if (payload?.type !== 'externalMutation') return
       fetchProjects()
       window.dispatchEvent(new CustomEvent('genstudio:external-mutation', { detail: payload }))

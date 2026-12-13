@@ -124,12 +124,13 @@ Connect with transport "Streamable HTTP" to `http://localhost:3001/mcp`.
 | Procedural trees | `list_tree_presets`, `preview_tree_skeleton`, `generate_tree` |
 | Particle effects | `describe_vfx_catalog`, `list_vfx_assets`, `get_vfx_graph`, `compile_vfx_graph`, `list_vfx_sprites`, `install_vfx_sprite`, `set_vfx_texture`, `render_vfx_preview`, `save_vfx_graph`, `export_vfx_bundle` |
 | Buildings | `describe_building_catalog`, `list_buildings`, `get_building`, `compile_building`, `create_building_graph`, `list_building_styles`, `apply_building_style`, `set_building_reference`, `add_building_wing`, `save_building` |
+| Modeling ("Model with AI") | `modeling_guide`, `new_model`, `open_model`, `view_references`, `model_ops`, `view_model`, `compare_to_reference`, `inspect_model`, `save_model` |
 | Animation (any rigged mesh) | `describe_rig`, `inspect_rig`, `annotate_rig`, `preview_animation`, `save_animation`, `list_animations`, `delete_animation`, `list_motion_library`, `publish_animation`; rigging any mesh: `analyze_shape`, `build_rig`; rig prep: `rebind_weights`, `rename_bones`, `add_bone`, `split_bone`, `rig_rigid_parts` |
 | System | `get_settings` (secrets redacted), `update_settings`, `get_system_stats` |
 
 ### Context cost and loading only the groups you need
 
-An MCP client injects the **whole tool catalog into the model's system prompt on every request**, before the model reads your message. All 116 tools cost ~216 KB of JSON plus ~15 KB of server instructions — roughly **64,200 tokens per session**, whether or not a single tool is called. That is why even asking a model "are you connected to 3d-gen-studio?" appears to consume ~57k tokens: the question is ~10 tokens, the connection is the rest.
+An MCP client injects the **whole tool catalog into the model's system prompt on every request**, before the model reads your message. All 125 tools cost ~227 KB of JSON plus ~16 KB of server instructions — roughly **67,600 tokens per session**, whether or not a single tool is called. That is why even asking a model "are you connected to 3d-gen-studio?" appears to consume ~57k tokens: the question is ~10 tokens, the connection is the rest.
 
 Clients that load tool schemas lazily (Claude Code fetches them on demand) pay almost nothing. For clients that load everything eagerly — most local LLM stacks — load only the groups you need, either with the `--tools` flag or the `MCP_TOOLS` environment variable:
 
@@ -157,24 +158,25 @@ Two forms are accepted, comma- or space-separated:
 - **include** — `projects,graph,workflows` loads exactly those groups
 - **exclude** — `-mesh,-actions` loads everything except those
 
-Unset, empty, or `all` loads every group, so nothing changes for an existing config. Unknown names are ignored with a warning on stderr rather than failing. Group names: `projects`, `cards`, `graph`, `batch`, `workflows`, `actions`, `mesh`, `tree`, `vfx`, `building`, `animation`, `assets`, `settings`.
+Unset, empty, or `all` loads every group, so nothing changes for an existing config. Unknown names are ignored with a warning on stderr rather than failing. Group names: `projects`, `cards`, `graph`, `batch`, `workflows`, `actions`, `mesh`, `tree`, `vfx`, `building`, `animation`, `modeling`, `assets`, `settings`.
 
 | Selector | Tools | Catalog | Saved |
 |---|---|---|---|
-| *(unset)* / `all` | 116 | ~60,200 tokens | — |
-| `-mesh` | 100 | ~45,900 | 24% |
-| `-mesh,-actions` | 90 | ~39,400 | 34% |
-| `projects,graph,workflows,assets` | 34 | ~9,400 | 84% |
-| `projects,mesh,assets` | 37 | ~19,300 | 68% |
+| *(unset)* / `all` | 125 | ~63,200 tokens | — |
+| `-mesh` | 109 | ~48,500 | 23% |
+| `-mesh,-actions` | 99 | ~41,800 | 34% |
+| `projects,graph,workflows,assets` | 34 | ~9,400 | 85% |
+| `projects,mesh,assets` | 37 | ~19,800 | 69% |
 | `projects,cards,assets` | 29 | ~6,700 | 89% |
 | `projects,settings` | 10 | ~1,600 | 97% |
-| `animation,mesh` (the in-app "Animate with AI" agent) | 32 | ~28,000 | 53% |
+| `animation,mesh` (the in-app "Animate with AI" agent) | 32 | ~28,400 | 55% |
+| `modeling` (the in-app "Model with AI" agent) | 9 | ~2,400 | 96% |
 
 The server instructions are assembled to match, so dropping a group also drops its guidance, and the model is told which groups were left out — it reports them as "not exposed in this session" rather than claiming the app can't do it.
 
 Over the HTTP endpoint the same selector is available per request as `POST /mcp?tools=graph,workflows`, or as `settings.mcp.tools` for a persistent default.
 
-The heaviest groups are `mesh` (~14,300 tokens across 16 tools), `animation` (~13,800 across 16), `actions` (~6,500 across 10), `assets` (~3,900 across 14) and `tree` (~3,500 across 3) — the parameter-dense ones, since each tool documents its full option set with ranges and defaults. `batch` is ~3,900 across 6 tools, because a batch's whole vocabulary — variables, groups, stages, bindings — has to be explained somewhere and `get_batch` is where an agent reads it back. `building` is ~3,500 across 10, and `vfx` ~3,300 across 10, lighter per tool than their scope suggests because both push their vocabulary into a `describe_*` tool the caller fetches once instead of into every schema.
+The heaviest groups are `mesh` (~14,300 tokens across 16 tools), `animation` (~13,800 across 16), `actions` (~6,500 across 10), `assets` (~3,900 across 14) and `tree` (~3,500 across 3) — the parameter-dense ones, since each tool documents its full option set with ranges and defaults. `batch` is ~3,900 across 6 tools, because a batch's whole vocabulary — variables, groups, stages, bindings — has to be explained somewhere and `get_batch` is where an agent reads it back. `building` is ~3,500 across 10, and `vfx` ~3,300 across 10, lighter per tool than their scope suggests because both push their vocabulary into a `describe_*` tool the caller fetches once instead of into every schema. `modeling` (~2,400 across 9) does the same with `modeling_guide`.
 
 #### Tool *results* cost context too
 
@@ -293,6 +295,20 @@ Humanoids are well served by motion libraries and text-to-motion models; robots,
 The in-app "Animate with AI" agent loads the `animation` and `mesh` groups, so it can read and fix a multi-part mesh before rigging it. Tools from both groups mirror their previews and new versions into the Workspace.
 
 Everything runs in the app backend (`animation/` at the repo root) with no GPU; only `analyze_shape` / `build_rig` (and `rig_rigid_parts` with `segment`) call the Python mesh-tools service. Previews are flat-shaded silhouettes — enough to judge motion, not materials.
+
+### Modeling a new mesh from reference images ("Model with AI")
+
+The `modeling` group lets an agent **build** a mesh, not just edit one, from up to five reference images labelled with the side they show — `front` (required), `back`, `left` (the object's own left side), `right`, `top` — so the camera of every image is known.
+
+The agent does not write code or place vertices one by one. The model is a **document of vocabulary ops** — 2-D profiles (`rect`, `circle`, `polygon` with `symmetric`, `offset`, `round_corners`, 2-D booleans), 3-D paths (`path`, `helix`), profile-to-solid (`extrude` from a chosen view, `lathe`, `tube`, `sweep`), primitives (`box` with rounded edges, `cylinder`, `cone`, `sphere`, `capsule`, `torus`, `plane`, raw `mesh`), combine and repeat (`union`, `cut`, `intersect`, `hull`, `group`, `place`, `mirror`, `array`, `polar`, `trim`) and deform (`taper`, `twist`, `bend`, `smooth`). Ops refer to each other by id; any number may be an expression over named params (`"$WIDTH / 2"`). Every edit recompiles the document into a mesh with [manifold-3d](https://github.com/elalish/manifold) (WASM, in the backend, no GPU), and every op that no other op uses becomes a **part** — its own node, name and colour in the saved GLB.
+
+- `new_model` starts a draft from the references; `view_references` shows them with the silhouette proportions of each; `modeling_guide` returns the vocabulary, generated from the same table the compiler validates against.
+- `model_ops` adds, replaces (same id) or removes ops and returns a build report and renders. Invalid ops are refused with the reason ("did you mean `color`?"), a failed op names the problem, and ops that depend on it fail with a pointer back to it, while the rest still build.
+- `compare_to_reference` renders the model from each reference's side and overlays the two silhouettes: green where both agree, red where the model lacks material, blue where it has too much. It adds a match score and plain-language hints, so a model that cannot see images still gets the message.
+- `view_model`, `inspect_model` — other views, part highlighting, helper shapes, the full document, part contacts, floating parts.
+- **The draft is not an asset.** Edits are free and never touch the asset history. `save_model` creates the asset (first save) or a new version (later saves) when the agent decides the model is worth keeping. The model document travels inside the GLB (`extras.genstudio.model`), so `open_model` turns any saved model back into an editable draft.
+
+The in-app "Model with AI" agent (Workspace > Model) loads only this group.
 
 ### Small and local models (LM Studio, Ollama, …)
 

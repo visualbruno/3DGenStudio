@@ -20,8 +20,27 @@ export function newVersionOf(data) {
 }
 
 /**
- * Wrap an McpServer so every registered tool mirrors its images and new
- * version to the agent run. Best effort: a failed mirror never fails a tool.
+ * A brand-new asset a tool reports (save_model's first save): `created:
+ * { assetId, sourceAssetId }`, the source being the image it was made from
+ * (may be null).
+ */
+export function createdAssetOf(data) {
+  const c = data && typeof data === 'object' && data.created && typeof data.created === 'object' ? data.created : null;
+  if (!c?.assetId) return null;
+  return { assetId: c.assetId, sourceAssetId: c.sourceAssetId ?? null, clip: null, created: true };
+}
+
+/** The model draft a modeling tool worked on: `draft: { draftId, revision }`. */
+export function draftOf(data) {
+  const d = data && typeof data === 'object' && data.draft && typeof data.draft === 'object' ? data.draft : null;
+  if (!d?.draftId) return null;
+  return { draftId: String(d.draftId), revision: Number(d.revision) || 0, assetId: d.assetId ?? null };
+}
+
+/**
+ * Wrap an McpServer so every registered tool mirrors its images, new version
+ * or asset and model draft to the agent run. Best effort: a failed mirror
+ * never fails a tool.
  */
 export function mirroringServer(server, api, agentRunId) {
   if (!agentRunId) return server;
@@ -38,8 +57,10 @@ export function mirroringServer(server, api, agentRunId) {
             else if (block.type === 'text') {
               let data = null;
               try { data = JSON.parse(block.text); } catch { /* not JSON */ }
-              const version = newVersionOf(data);
+              const version = newVersionOf(data) || createdAssetOf(data);
               if (version) post({ type: 'asset', tool: name, ...version });
+              const draft = draftOf(data);
+              if (draft) post({ type: 'draft', tool: name, ...draft });
             }
           }
         }

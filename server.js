@@ -30,6 +30,7 @@ import {
   validateStylePack,
 } from './building/stylepack.js';
 import { mountMcp } from './mcp/http.js';
+import { mountModelDrafts } from './modeling/drafts.js';
 import { createApiClient } from './mcp/client.js';
 import { createBatchRunner, mountBatchRuns } from './batch/runner.js';
 import { applyBakedMapsToGlb } from './batch/actionRunner.js';
@@ -631,6 +632,16 @@ if (SERVER_MODE !== 'server') mountMcp(app, {
   })
 });
 
+// "Model with AI" drafts (modeling/drafts.js): the model an AI is building,
+// between tool calls. Only save_model turns one into an asset. Every new
+// revision goes out on the app event stream so an open Workspace follows it.
+if (SERVER_MODE !== 'server') {
+  mountModelDrafts(app, {
+    dataDir: DATA_DIR,
+    onChange: draft => publishAppEvent({ type: 'modelDraft', projectId: draft.projectId, draftId: draft.id, revision: draft.revision, assetId: draft.assetId })
+  });
+}
+
 // "Animate with AI" - the Workspace Animate module's agent (agent/). One POST
 // streams a whole run as SSE: the agent's text, its tool calls, the preview
 // images and every new version it saves. Providers: the Claude / OpenAI APIs
@@ -648,9 +659,13 @@ if (SERVER_MODE !== 'server') {
   });
 
   app.post('/api/agent/runs', async (req, res) => {
-    const { projectId, assetId, assetName, message, conversationId, provider } = req.body || {};
-    if (!projectId || !assetId || typeof message !== 'string' || !message.trim()) {
-      return res.status(400).json({ error: 'projectId, assetId and a message are required' });
+    const { projectId, assetId, assetName, message, conversationId, provider, mode, draftId, references, modelName } = req.body || {};
+    const agentMode = mode === 'model' ? 'model' : 'animate';
+    // "Model with AI" works on a model draft (assetId, when given, is a saved
+    // model the Workspace shows); "Animate with AI" on a mesh asset.
+    if (!projectId || typeof message !== 'string' || !message.trim()
+      || (agentMode === 'model' ? typeof draftId !== 'string' || !draftId : !assetId)) {
+      return res.status(400).json({ error: agentMode === 'model' ? 'projectId, draftId and a message are required' : 'projectId, assetId and a message are required' });
     }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -668,8 +683,14 @@ if (SERVER_MODE !== 'server') {
         baseUrl: `http://127.0.0.1:${PORT}`,
         notifyMutation: agentNotify,
         projectId: Number(projectId),
-        assetId: Number(assetId),
+        assetId: assetId ? Number(assetId) : null,
         assetName: typeof assetName === 'string' ? assetName.slice(0, 200) : '',
+        mode: agentMode,
+        draftId: agentMode === 'model' ? String(draftId).slice(0, 64) : null,
+        references: Array.isArray(references)
+          ? references.filter(r => r && Number.isInteger(Number(r.assetId)) && typeof r.view === 'string').slice(0, 5).map(r => ({ assetId: Number(r.assetId), view: r.view }))
+          : [],
+        modelName: typeof modelName === 'string' ? modelName.slice(0, 120) : '',
         message: message.slice(0, 8000),
         conversationId: typeof conversationId === 'string' ? conversationId : null,
         provider: typeof provider === 'string' ? provider : null,

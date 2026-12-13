@@ -6,21 +6,30 @@
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { buildMcpServer, buildInstructions } from '../mcp/index.js';
-import { newVersionOf } from '../mcp/agentMirror.js';
+import { createdAssetOf, draftOf, newVersionOf } from '../mcp/agentMirror.js';
 
-// animation: rig, pose, preview and save clips. mesh: SEE a mesh made of
-// several pieces (describe_mesh) and fix it (edit_mesh_parts, repair, pivot,
-// retopology...) - without it a model with a stand, props or separate parts
-// was read as one blob and the agent could not tell why a rig came out wrong.
-export const AGENT_TOOL_GROUPS = ['animation', 'mesh'];
+// What each agent MODE may touch.
+// animate: rig, pose, preview and save clips (animation), and SEE a mesh made
+//   of several pieces (describe_mesh) and fix it (edit_mesh_parts, repair,
+//   pivot, retopology...) - without `mesh` a model with a stand, props or
+//   separate parts was read as one blob and the agent could not tell why a rig
+//   came out wrong.
+// model: build a new mesh from reference images ("Model with AI") - only the
+//   modeling tools, so the catalog stays small (~2.4k tokens).
+export const AGENT_MODES = {
+  animate: { groups: ['animation', 'mesh'] },
+  model: { groups: ['modeling'] }
+};
+export const agentGroups = mode => (AGENT_MODES[mode] || AGENT_MODES.animate).groups;
+export const AGENT_TOOL_GROUPS = AGENT_MODES.animate.groups;
 
 /**
  * Open an in-process tool session. Returns { tools, instructions, call, close }.
  * `tools`: [{ name, description, inputSchema }]. `call(name, args)` resolves
  * to the MCP result: { content: [{type:'text'|'image', ...}], isError }.
  */
-export async function openToolSession({ baseUrl, notifyMutation }) {
-  const server = buildMcpServer({ baseUrl, notifyMutation, groups: AGENT_TOOL_GROUPS.join(',') });
+export async function openToolSession({ baseUrl, notifyMutation, groups = AGENT_TOOL_GROUPS }) {
+  const server = buildMcpServer({ baseUrl, notifyMutation, groups: groups.join(',') });
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'genstudio-animate-agent', version: '1.0.0' });
@@ -28,7 +37,7 @@ export async function openToolSession({ baseUrl, notifyMutation }) {
   const { tools } = await client.listTools();
   return {
     tools: tools.map(t => ({ name: t.name, description: t.description || '', inputSchema: t.inputSchema })),
-    instructions: buildInstructions(AGENT_TOOL_GROUPS),
+    instructions: buildInstructions(groups),
     async call(name, args) {
       try {
         return await client.callTool({ name, arguments: args || {} }, undefined, { timeout: 15 * 60 * 1000 });
@@ -43,7 +52,7 @@ export async function openToolSession({ baseUrl, notifyMutation }) {
   };
 }
 
-/** What a tool result means for the Workspace: preview images and a new version. */
+/** What a tool result means for the Workspace: preview images, a new version or asset, a model draft. */
 export function interpretToolResult(name, result) {
   const images = [];
   let data = null;
@@ -56,9 +65,10 @@ export function interpretToolResult(name, result) {
     }
   }
   let asset = null;
-  const version = result?.isError ? null : newVersionOf(data);
+  const version = result?.isError ? null : (newVersionOf(data) || createdAssetOf(data));
   if (version) asset = { ...version, tool: name };
-  return { images, data, text, asset, isError: Boolean(result?.isError) };
+  const draft = result?.isError ? null : draftOf(data);
+  return { images, data, text, asset, draft, isError: Boolean(result?.isError) };
 }
 
 /** One readable line for the transcript. */
@@ -74,6 +84,20 @@ export function summarizeToolResult(name, interpreted) {
   }
   if (name === 'save_animation') return `saved "${d.clip}" (${d.duration}s) as version ${d.assetId}`;
   if (name === 'describe_mesh') return `${d.parts?.length || 0} part(s) by ${d.by}${d.hints?.length ? `; ${d.hints[0].slice(0, 120)}` : ''}`;
+  if (name === 'model_ops' || name === 'view_model' || name === 'open_model') {
+    const bits = [`${d.parts?.length ?? 0} part(s), ${d.triangles ?? 0} triangles`];
+    if (d.size) bits.push(`${d.size.map(v => Math.round(v * 1000) / 1000).join(' x ')} m`);
+    if (d.rejected?.length) bits.push(`${d.rejected.length} op(s) refused: ${String(d.rejected[0].problems?.[0] || '').slice(0, 100)}`);
+    if (d.problems?.length) bits.push(`${d.problems.length} failed: ${d.problems[0].id}: ${String(d.problems[0].error).slice(0, 100)}`);
+    return bits.join('; ');
+  }
+  if (name === 'compare_to_reference') {
+    return (d.views || []).map(v => (v.match !== undefined ? `${v.view} ${Math.round(v.match * 100)}%` : `${v.view}: ${v.note || 'n/a'}`)).join(', ') || d.note || '';
+  }
+  if (name === 'inspect_model') return `${d.ops?.length || 0} ops, ${d.parts?.length || 0} parts${d.checks?.length ? `; ${String(d.checks[0]).slice(0, 120)}` : ''}`;
+  if (name === 'view_references') return `${d.references?.length || 0} reference image(s)`;
+  if (name === 'new_model') return `new draft ${d.draft?.draftId || ''}`;
+  if (name === 'save_model') return d.created ? `saved as new asset ${d.created.assetId}` : `saved as version ${d.version?.assetId}`;
   const version = newVersionOf(d);
   if (version) return `new version ${version.assetId}`;
   return '';

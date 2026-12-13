@@ -641,6 +641,12 @@
   color: var(--on-surface-variant);
 }
 
+/* Model with AI: the live draft, not yet in the history. */
+.workspace-center__tag--draft {
+  background: rgba(255, 196, 102, 0.14);
+  color: #ffc466;
+}
+
 .workspace-center__link {
   display: inline-flex;
   align-items: center;

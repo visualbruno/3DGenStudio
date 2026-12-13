@@ -31,6 +31,7 @@ import { registerTreeTools } from './tools/tree.js';
 import { registerVfxTools } from './tools/vfx.js';
 import { registerBuildingTools } from './tools/building.js';
 import { registerAnimationTools } from './tools/animation.js';
+import { registerModelingTools } from './tools/modeling.js';
 import { mirroringServer } from './agentMirror.js';
 
 function readAppVersion() {
@@ -59,6 +60,7 @@ const TOOL_GROUPS = {
   vfx: { register: registerVfxTools, cost: 11746 },
   building: { register: registerBuildingTools, cost: 12508 },
   animation: { register: registerAnimationTools, cost: 49543 },
+  modeling: { register: registerModelingTools, cost: 8669 },
   assets: { register: registerAssetTools, cost: 14093 },
   settings: { register: registerSettingsTools, cost: 1688 }
 };
@@ -70,7 +72,7 @@ const GROUP_ALIASES = {
   meshtools: 'mesh', meshtool: 'mesh', project: 'projects', card: 'cards',
   asset: 'assets', workflow: 'workflows', action: 'actions', setting: 'settings',
   trees: 'tree', treegen: 'tree', buildings: 'building', buildinggen: 'building',
-  batches: 'batch', batching: 'batch'
+  batches: 'batch', batching: 'batch', model: 'modeling', models: 'modeling', modelling: 'modeling'
 };
 
 function normalizeGroup(raw) {
@@ -204,6 +206,10 @@ const INSTRUCTION_BLOCKS = [
     text: '- Animating any rigged mesh (robots, monsters, animals - not only humanoids): describe_rig -> (inspect_rig, annotate_rig if a label or the facing is wrong) -> preview_animation -> save_animation. You never write bone rotations: describe_rig labels the skeleton as a BODY (chains such as spine, neck, head, tail, leg_front_L, wing_R) from its geometry, and a SPEC poses those chains with body-relative degrees - forward/up/left/out swing the tip of a chain that way, turn/pitch/roll rotate about the body axes, twist about the bone - relative to rest. "chain" moves a whole limb from its base, "chain.*" spreads the angle over the chain (a curl), "chain[i]" is one bone. Keys are sparse and interpolated per control; loop:true for cycles; root moves the whole body (metres); ik plants or places a chain tip (offset from its rest position, fixed in the world). For CYCLES use layers instead of hand keys: {type:"gait"} walks any number of legs with planted feet (pattern walk/trot/gallop/tripod/wave, stride and crouch chosen to fit the legs), wave slithers a body or wags a tail, oscillate flaps wings, noise adds idle fidget, spring adds follow-through; layers add on top of keys and may be windowed with start/end/fade. REUSE: a spec with base {library:"fox", clip:"Walk"} (list_motion_library) or base {assetId, clip} RETARGETS that clip onto this rig by body chains - across species and bone names - and keys/layers add on top. PREP a rig first when inspect_rig says so: rebind_weights (smooth / rebuild weights, no GPU), rename_bones (semantic or mixamo names), add_bone / split_bone (missing tail tips, one-bone tails). An UNRIGGED robot or mechanical mesh: rig_rigid_parts (one joint per rigid part). ANY other unrigged mesh - or one whose skeleton is wrong (replace:true) - build_rig rigs it in one call from its curve skeleton (no GPU model): check the image it returns, and if a limb is mislabelled, missing, or "head" is printed on the tail, call build_rig again on the same source asset with branches {number: label} (and forward); for robes, capes, fur or debris use analyze_shape first and build_rig with only:true. publish_animation puts a finished clip in the animation library of the app. ALWAYS LOOK: preview_animation with `pose` to learn what a control does on this rig, then with `spec` for the filmstrip and the checks (foot sliding, floor penetration, pops). Saved clips keep their spec: list_animations with a name returns it for the next edit.'
   },
   {
+    groups: ['modeling'],
+    text: '- Modeling a NEW mesh from reference images ("Model with AI"): new_model (references labelled front / back / left / right / top - the camera of each is known) -> view_references -> modeling_guide (once) -> model_ops -> compare_to_reference -> fix -> save_model. You do not write code or vertices one by one: the model is a list of vocabulary ops (box, cylinder, extrude a traced polygon, lathe, tube, sweep, cut, mirror, array, smooth...) that refer to each other by id, recompiled into a mesh after every edit. Every op that no other op uses becomes a PART (its own node, name and colour in the saved GLB). Metres, Y up, the object faces +Z, its left is +X, degrees. Block out the big masses first and match the silhouettes before adding detail; read each op report - an error names the field, a warning says when a cut removed nothing. THE DRAFT IS NOT AN ASSET: edits are free, only save_model creates an asset (the first save) or a new version (later saves) - save when the model is a real step forward. open_model turns a saved model back into a draft.'
+  },
+  {
     groups: ['tree'],
     text: '- Procedural trees: list_tree_presets -> preview_tree_skeleton (fast, no mesh) to settle the shape -> generate_tree to build and save it. The tree IS its spec: a seeded ~2KB document reproduces the mesh exactly, so vary `seed` for variations and patch `overrides` for changes, rather than trying to edit the resulting mesh. Trees are not project-scoped; omit projectId to save to the global library.'
   }
@@ -211,7 +217,7 @@ const INSTRUCTION_BLOCKS = [
 
 const INSTRUCTIONS_HEADER = '3D Gen Studio automation server.\n\nTypical flows:';
 
-const INSTRUCTIONS_FOOTER = 'Note: the interactive Mesh Editor modes that run in the browser — sculpting, modeling, displace, painting, projection, and APPLYING baked maps to a material — are not exposed here, and neither are Image Editor pixel edits. Running a bake IS available (bake_mesh_maps); it returns the maps as image assets. Animation retargeting (the Auto Rig > Animations tab) is browser-only too; authoring NEW animations is available through the animation tools. If the app UI is open in a browser, it may need a refresh to show changes made through these tools.';
+const INSTRUCTIONS_FOOTER = 'Note: the interactive Mesh Editor modes that run in the browser — sculpting, interactive vertex/face modeling, displace, painting, projection, and APPLYING baked maps to a material — are not exposed here, and neither are Image Editor pixel edits. Running a bake IS available (bake_mesh_maps); it returns the maps as image assets. Animation retargeting (the Auto Rig > Animations tab) is browser-only too; authoring NEW animations is available through the animation tools. If the app UI is open in a browser, it may need a refresh to show changes made through these tools.';
 
 // Assemble instructions for the loaded groups, naming what was left out so a
 // model reports a missing tool group as "not exposed here" rather than
