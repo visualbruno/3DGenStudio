@@ -6,8 +6,8 @@
     "class_type": "KandinskyImageSRModelLoader",
     "_meta": {
       "title": "Kandinsky Image SR Model Loader",
-      "aux_id": "visualbruno/ComfyUI-Kandinsky-Image-SR-2-0",
-      "ver": "unknown"
+      "cnr_id": "comfyui-kandinsky-image-sr-2-0",
+      "ver": "0a086dc1ed60a0b4981563ee5c44a11f00f9b308"
     }
   },
   "20": {
@@ -33,8 +33,8 @@
     "class_type": "KandinskyImageSRUpscale",
     "_meta": {
       "title": "Kandinsky Image SR Upscale",
-      "aux_id": "visualbruno/ComfyUI-Kandinsky-Image-SR-2-0",
-      "ver": "unknown"
+      "cnr_id": "comfyui-kandinsky-image-sr-2-0",
+      "ver": "0a086dc1ed60a0b4981563ee5c44a11f00f9b308"
     }
   },
   "21": {
@@ -45,7 +45,7 @@
     "_meta": {
       "title": "Load VAE",
       "cnr_id": "comfy-core",
-      "ver": "0.46.0"
+      "ver": "0.48.0"
     }
   },
   "23": {
@@ -59,20 +59,26 @@
     "_meta": {
       "title": "Preview Image",
       "cnr_id": "comfy-core",
-      "ver": "0.46.0"
+      "ver": "0.48.0"
     }
   },
   "24": {
     "inputs": {
       "value": 0.1,
-      "width": 1024,
-      "height": 1024
+      "width": [
+        "29",
+        0
+      ],
+      "height": [
+        "29",
+        1
+      ]
     },
     "class_type": "SolidMask",
     "_meta": {
       "title": "Create Solid Mask",
       "cnr_id": "comfy-core",
-      "ver": "0.3.35"
+      "ver": "0.48.0"
     }
   },
   "25": {
@@ -86,7 +92,7 @@
     "_meta": {
       "title": "Invert Mask",
       "cnr_id": "comfy-core",
-      "ver": "0.3.35"
+      "ver": "0.48.0"
     }
   },
   "26": {
@@ -100,7 +106,7 @@
     "_meta": {
       "title": "Convert Mask to Image",
       "cnr_id": "comfy-core",
-      "ver": "0.3.35"
+      "ver": "0.48.0"
     }
   },
   "27": {
@@ -125,7 +131,7 @@
     "_meta": {
       "title": "Image Composite Masked",
       "cnr_id": "comfy-core",
-      "ver": "0.3.35"
+      "ver": "0.48.0"
     }
   },
   "28": {
@@ -136,7 +142,21 @@
     "_meta": {
       "title": "Load Image",
       "cnr_id": "comfy-core",
-      "ver": "0.3.35"
+      "ver": "0.48.0"
+    }
+  },
+  "29": {
+    "inputs": {
+      "image": [
+        "28",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "Get Image Size",
+      "cnr_id": "comfy-core",
+      "ver": "0.48.0"
     }
   }
 }

@@ -1550,6 +1550,24 @@
 			]
 		},
 		{
+			"Name": "Gen MultiView Mesh Only with Trellis2 - Fast",
+			"File": "setup/Gen MultiView Mesh Only with Trellis2 - Fast.json",
+			"Inputs": [
+				{ "Node": "1", "Input": "front",  "Name": "Front Image", "Type": "Image" },
+				{ "Node": "1", "Input": "back",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "1", "Input": "left",  "Name": "Left Image", "Type": "Image" },
+				{ "Node": "1", "Input": "right",  "Name": "Right Image", "Type": "Image" },
+				{ "Node": "4",  "Input": "target_face_num",  "Name": "Target Face Number",   "Type": "Number" },
+				{ "Node": "10",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "13",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[512,1024] },
+				{ "Node": "2",  "Input": "backend",  "Name": "Backend",   "Type": "String", "Enums":["flash_attn","sdpa"] },
+				{ "Node": "16",  "Input": "value",  "Name": "Fill Holes",   "Type": "Boolean" }
+			],
+			"Outputs": [
+				{ "Node": "8", "Name": "Save Mesh", "Type": "Mesh" }
+			]
+		},		
+		{
 			"Name": "Texture Mesh MultiView with Trellis2",
 			"File": "setup/Texture Mesh MultiView with Trellis2.json",
 			"Inputs": [
@@ -1716,7 +1734,7 @@
 				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
 				{ "Node": "5",  "Input": "target_faces",  "Name": "Target Face Number",   "Type": "Number" },
 				{ "Node": "5",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
-				{ "Node": "5",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
+				{ "Node": "5",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[512, 1024,1536] },
 				{ "Node": "5",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
 				{ "Node": "5",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
 				{ "Node": "4",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
@@ -1734,7 +1752,7 @@
 				{ "Node": "12", "Input": "image",  "Name": "Back Image", "Type": "Image" },
 				{ "Node": "10",  "Input": "target_faces",  "Name": "Target Face Number",   "Type": "Number" },
 				{ "Node": "10",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
-				{ "Node": "10",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[1024,1536] },
+				{ "Node": "10",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[512, 1024,1536] },
 				{ "Node": "10",  "Input": "max_tokens",  "Name": "Max Tokens",   "Type": "Number" },
 				{ "Node": "10",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
 				{ "Node": "4",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
