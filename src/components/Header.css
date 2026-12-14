@@ -175,6 +175,28 @@
   transform: scale(0.95);
 }
 
+.header__icon-btn--free-busy {
+  cursor: progress;
+}
+
+.header__icon-btn--free-busy .material-symbols-outlined {
+  animation: header-free-spin 0.9s linear infinite;
+}
+
+.header__icon-btn--free-done,
+.header__icon-btn--free-done:hover {
+  color: #6ee7a1;
+}
+
+.header__icon-btn--free-error,
+.header__icon-btn--free-error:hover {
+  color: #ff8f66;
+}
+
+@keyframes header-free-spin {
+  to { transform: rotate(360deg); }
+}
+
 .header__icon-btn--update {
   color: var(--primary);
   background: linear-gradient(135deg, rgba(143, 245, 255, 0.15), rgba(62, 220, 240, 0.03));

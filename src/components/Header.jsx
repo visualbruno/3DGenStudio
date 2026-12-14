@@ -5,6 +5,7 @@ import LogsModal from './LogsModal'
 import RemoteStatusBanner from './RemoteStatusBanner'
 import './Header.css'
 import localVersionInfo from '../../version.json'
+import { API_BASE } from '../config'
 
 const GITHUB_VERSION_URL = 'https://github.com/visualbruno/3DGenStudio/blob/main/version.json'
 const GITHUB_RAW_VERSION_URL = GITHUB_VERSION_URL
@@ -60,11 +61,14 @@ function getNotificationIcon(tone) {
 export default function Header({ showSearch = false, showCreateNew = false, onSettingsClick, title = '', centerTitle = false, searchValue = '', onSearchChange, searchPlaceholder = 'Search Assets', projectId = null }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const { notifications, clearNotifications, removeNotification } = useNotifications()
+  const { notifications, addNotification, clearNotifications, removeNotification } = useNotifications()
   const [showNotifications, setShowNotifications] = useState(false)
   // Owned here rather than by each page (the way Settings is), so the Logs
   // panel is reachable from every screen without touching any page component.
   const [showLogs, setShowLogs] = useState(false)
+  // 'idle' | 'busy' | 'done' | 'error' - the button's icon doubles as feedback.
+  const [freeMemoryState, setFreeMemoryState] = useState('idle')
+  const freeMemoryResetRef = useRef(null)
   const [isCheckingVersion, setIsCheckingVersion] = useState(true)
   const [versionCheckError, setVersionCheckError] = useState('')
   const [versionStatus, setVersionStatus] = useState({
@@ -118,6 +122,46 @@ export default function Header({ showSearch = false, showCreateNew = false, onSe
       document.removeEventListener('mousedown', onPointerDown)
     }
   }, [showNotifications])
+
+  useEffect(() => () => clearTimeout(freeMemoryResetRef.current), [])
+
+  // Unload ComfyUI's models and drop its cached node outputs. ComfyUI applies
+  // it on its worker's next loop (after the running prompt, if any), so the
+  // next run of a workflow reloads its models from disk.
+  const handleFreeComfyMemory = async () => {
+    if (freeMemoryState === 'busy') return
+    clearTimeout(freeMemoryResetRef.current)
+    setFreeMemoryState('busy')
+    let nextState = 'done'
+    try {
+      const res = await fetch(`${API_BASE}/comfyui/free`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'Failed to free ComfyUI memory')
+    } catch (error) {
+      nextState = 'error'
+      addNotification({
+        title: 'Could not free ComfyUI memory',
+        message: error.message,
+        tone: 'error',
+        source: 'ComfyUI'
+      })
+    }
+    setFreeMemoryState(nextState)
+    freeMemoryResetRef.current = setTimeout(() => setFreeMemoryState('idle'), 2500)
+  }
+
+  const freeMemoryTitle = {
+    idle: 'Free ComfyUI memory (unload models from RAM/VRAM and clear its cache)',
+    busy: 'Freeing ComfyUI memory...',
+    done: 'ComfyUI memory freed (applied once any running workflow finishes)',
+    error: 'Could not free ComfyUI memory - see notifications'
+  }[freeMemoryState]
+  const freeMemoryIcon = {
+    idle: 'mop',
+    busy: 'progress_activity',
+    done: 'check',
+    error: 'error'
+  }[freeMemoryState]
 
   const handleNotificationClick = (notification) => {
     if (!notification.projectId) return
@@ -209,6 +253,17 @@ export default function Header({ showSearch = false, showCreateNew = false, onSe
         )}
 
         <div className="header__actions">
+          <button
+            className={`header__icon-btn header__icon-btn--free-${freeMemoryState}`}
+            id="free-comfy-memory-btn"
+            title={freeMemoryTitle}
+            onClick={handleFreeComfyMemory}
+            disabled={freeMemoryState === 'busy'}
+            aria-label="Free ComfyUI memory"
+            aria-busy={freeMemoryState === 'busy'}
+          >
+            <span className="material-symbols-outlined">{freeMemoryIcon}</span>
+          </button>
           <button
             className="header__icon-btn"
             id="logs-btn"

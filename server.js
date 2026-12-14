@@ -5159,6 +5159,38 @@ app.post('/api/comfyui/workflows/:promptId/cancel', async (req, res) => {
   }
 });
 
+// Ask ComfyUI to release memory: unload every model from VRAM/RAM and drop its
+// cached node outputs (POST /free). ComfyUI only raises flags here; its prompt
+// worker applies them on its next loop - right away when idle, after the
+// current prompt when one is running - so a 200 means "queued", not "freed".
+app.post('/api/comfyui/free', async (req, res) => {
+  try {
+    const settings = await getSettings();
+    const baseUrl = buildComfyUiBaseUrl(settings || DEFAULT_SETTINGS);
+    const response = await fetch(`${baseUrl}/free`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`ComfyUI refused to free memory (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Failed to free ComfyUI memory:', err);
+    const unreachable = err?.name === 'TimeoutError' || err?.cause?.code === 'ECONNREFUSED';
+    res.status(502).json({
+      error: unreachable
+        ? 'ComfyUI is not reachable - is it running?'
+        : (err.message || 'Failed to free ComfyUI memory')
+    });
+  }
+});
+
 app.post('/api/comfyui/workflows/run', workflowExecutionUpload.any(), async (req, res) => {
   let executionMonitor = null;
   let unregisterRun = null;
