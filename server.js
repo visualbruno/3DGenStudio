@@ -2840,7 +2840,31 @@ async function sleep(ms) {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// The largest seed sent to ComfyUI: Int32. Many nodes take a signed 32-bit seed
+// and fail the whole prompt on a larger one - a value a saved workflow (ComfyUI's
+// own "randomize" goes up to 2^64) or a typed field can still hold. Every numeric
+// input whose name holds "seed" is lowered to it, in place, just before queueing.
+const COMFY_MAX_SEED = 2147483647;
+
+function limitComfySeeds(workflowJson) {
+  const lowered = [];
+  for (const [nodeId, node] of Object.entries(workflowJson || {})) {
+    if (!isPlainObject(node?.inputs)) continue;
+    for (const [key, value] of Object.entries(node.inputs)) {
+      if (typeof value === 'number' && value > COMFY_MAX_SEED && /seed/i.test(key)) {
+        node.inputs[key] = COMFY_MAX_SEED;
+        lowered.push(`${nodeId}.${key}`);
+      }
+    }
+  }
+  if (lowered.length > 0) {
+    console.warn(`Seed above ${COMFY_MAX_SEED} lowered to it for ComfyUI: ${lowered.join(', ')}`);
+  }
+  return workflowJson;
+}
+
 async function queueComfyPrompt(baseUrl, workflowJson, identifiers = {}) {
+  limitComfySeeds(workflowJson);
   const clientId = String(identifiers?.clientId || '').trim() || randomUUID();
   const promptId = String(identifiers?.promptId || '').trim() || randomUUID();
 

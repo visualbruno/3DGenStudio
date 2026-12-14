@@ -19,7 +19,7 @@ import { createWorkflowInputNoneValue } from '../../utils/workflowFileInputs'
 import { DEFAULT_AUTO_RETOPO_OPTIONS, DEFAULT_OPTIMIZE_OPTIONS, DEFAULT_REPAIR_OPTIONS } from '../../utils/meshTools'
 import { createMeshThumbnailFile, createMeshThumbnailFileFromUrl } from '../../utils/meshThumbnail'
 import { fetchComfyWorkflows, resolveSourceReference, uploadAssetThumbnail } from '../../utils/workspaceApi'
-import { coerceParameterValue, defaultParameterValues, getParameterValueType, randomSeed } from '../../utils/workspaceImage'
+import { coerceParameterValue, defaultParameterValues, getParameterValueType, limitSeed, randomSeed } from '../../utils/workspaceImage'
 import { FACE_PRESETS, formatFaceCount, snapToEnums } from '../../utils/workspaceMesh'
 import { filterRefineWorkflows, refineWorkflowLabel, resolveRefineRoles } from '../../utils/workspaceTexture'
 import WorkspaceImageSlot from './WorkspaceImageSlot'
@@ -311,7 +311,7 @@ export default function WorkspaceRetopoPanel({
         }
       }
       const seed = runRoles.seed
-        ? (refine.randomSeed ? randomSeed() : Number(refineValues[runRoles.seed.id]) || 0)
+        ? (refine.randomSeed ? randomSeed() : limitSeed(refineValues[runRoles.seed.id]))
         : null
       // An empty optional view is bound to "None": the workflow keeps its own
       // stored value, which the multi-view selector nodes skip.

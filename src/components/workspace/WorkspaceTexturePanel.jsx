@@ -16,7 +16,7 @@ import { createMeshThumbnailFile, createMeshThumbnailFileFromUrl } from '../../u
 import { createWorkflowInputNoneValue } from '../../utils/workflowFileInputs'
 import { fetchComfyWorkflows, resolveSourceReference, uploadAssetThumbnail } from '../../utils/workspaceApi'
 import { BAKE_MAP_CHOICES, DEFAULT_WORKSPACE_BAKE, runWorkspaceBake } from '../../utils/workspaceBake'
-import { coerceParameterValue, defaultParameterValues, getParameterValueType, randomSeed } from '../../utils/workspaceImage'
+import { coerceParameterValue, defaultParameterValues, getParameterValueType, limitSeed, randomSeed } from '../../utils/workspaceImage'
 import { snapToEnums } from '../../utils/workspaceMesh'
 import { saveMeshVersion } from '../../utils/workspaceRetopo'
 import {
@@ -277,7 +277,7 @@ export default function WorkspaceTexturePanel({
           scalarValues[parameter.id] = coerceParameterValue(parameter, values[parameter.id])
         }
       }
-      const seed = runRoles.seed ? (settings.randomSeed ? randomSeed() : Number(values[runRoles.seed.id]) || 0) : null
+      const seed = runRoles.seed ? (settings.randomSeed ? randomSeed() : limitSeed(values[runRoles.seed.id])) : null
       const inputs = {
         ...scalarValues,
         ...(runRoles.textureSize && textureValue ? { [runRoles.textureSize.id]: snapToEnums(runRoles.textureSize, textureValue) } : {}),

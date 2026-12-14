@@ -30,7 +30,7 @@ import {
   formatCloudFaces,
   normalizeCloudOptions
 } from '../../utils/workspaceMeshCloud'
-import { coerceParameterValue, defaultParameterValues, getParameterValueType, randomSeed } from '../../utils/workspaceImage'
+import { coerceParameterValue, defaultParameterValues, getParameterValueType, limitSeed, randomSeed } from '../../utils/workspaceImage'
 import {
   FACE_PRESETS,
   TEXTURE_SIZES,
@@ -308,7 +308,7 @@ export default function WorkspaceMeshPanel({
     const runTab = tab
     const runSource = runTab === 'single' ? source : views.front
     const seed = cloudSupports(runModel, runOptions).seed
-      ? (settings.randomSeed ? randomSeed() : (settings.cloudSeed === '' ? null : Number(settings.cloudSeed)))
+      ? (settings.randomSeed ? randomSeed() : (settings.cloudSeed === '' ? null : limitSeed(settings.cloudSeed)))
       : null
     const viewReferences = runTab === 'multiview'
       ? Object.fromEntries(DEFAULT_VIEWS
@@ -379,7 +379,7 @@ export default function WorkspaceMeshPanel({
       }
     }
     const seed = runRoles.seed
-      ? (settings.randomSeed ? randomSeed() : Number(values[runRoles.seed.id]) || 0)
+      ? (settings.randomSeed ? randomSeed() : limitSeed(values[runRoles.seed.id]))
       : null
     const imageInputs = {}
     const viewAssetIds = {}

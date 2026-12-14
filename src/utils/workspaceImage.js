@@ -185,8 +185,20 @@ export function defaultParameterValues(workflow) {
   return values
 }
 
+// The largest seed the app sends: Int32. Many ComfyUI nodes take a signed
+// 32-bit seed and fail the whole prompt on a larger one (the server lowers any
+// that still gets through: limitComfySeeds in server.js).
+export const MAX_SEED = 2147483647
+
+/** A random seed in 0..MAX_SEED. */
 export function randomSeed() {
-  return Math.floor(Math.random() * 4294967295)
+  return Math.floor(Math.random() * (MAX_SEED + 1))
+}
+
+/** A typed or saved seed as a whole number no larger than MAX_SEED (not a number = 0). */
+export function limitSeed(value) {
+  const seed = Math.trunc(Number(value))
+  return Number.isFinite(seed) ? Math.min(seed, MAX_SEED) : 0
 }
 
 // Coerce a typed field value to what the workflow expects (number inputs hand

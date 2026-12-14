@@ -3,6 +3,7 @@
 // Field lists come from src/utils/workspaceMeshCloud.js.
 import { useState } from 'react'
 import { cloudFacePresets, cloudFaceRange, cloudMeshFields, cloudSupports, formatCloudFaces } from '../../utils/workspaceMeshCloud'
+import { MAX_SEED } from '../../utils/workspaceImage'
 
 function optionEntries(options) {
   return options.map(option => (typeof option === 'object' ? option : { value: option, label: option }))
@@ -130,6 +131,8 @@ export default function WorkspaceCloudMeshFields({
               <input
                 className="workspace-input"
                 type="number"
+                min={0}
+                max={MAX_SEED}
                 value={randomSeed ? '' : (seed ?? '')}
                 placeholder={randomSeed ? 'Random each run' : ''}
                 disabled={randomSeed}

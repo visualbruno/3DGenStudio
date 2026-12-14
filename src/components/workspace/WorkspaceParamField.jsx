@@ -2,7 +2,7 @@
 // switch, number → input, anything else → text. A seed (`randomSeed` given)
 // gets the "random each run" dice toggle.
 import { getWorkflowEnumOptions, resolveWorkflowEnumValue } from '../../utils/workflowEnums'
-import { getParameterValueType } from '../../utils/workspaceImage'
+import { MAX_SEED, getParameterValueType } from '../../utils/workspaceImage'
 
 export default function WorkspaceParamField({ parameter, value, onChange, label, randomSeed, onToggleRandomSeed }) {
   const valueType = getParameterValueType(parameter)
@@ -47,6 +47,8 @@ export default function WorkspaceParamField({ parameter, value, onChange, label,
           <input
             className="workspace-input"
             type="number"
+            min={isSeed ? 0 : undefined}
+            max={isSeed ? MAX_SEED : undefined}
             value={isSeed && randomSeed ? '' : (value ?? '')}
             placeholder={isSeed && randomSeed ? 'Random each run' : ''}
             disabled={isSeed && randomSeed}

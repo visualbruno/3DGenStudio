@@ -32,6 +32,7 @@ import {
   hasCloudApiKey,
   nearestCloudAspectRatio,
   openAiSizeLabel,
+  limitSeed,
   planSubmissions,
   randomSeed,
   resolveWorkflowRoles,
@@ -365,7 +366,7 @@ export default function WorkspaceImagePanel({
       ...extraImages
     }
     const seed = runRoles.seed
-      ? (settings.randomSeed ? randomSeed() : Number(values[runRoles.seed.id]) || 0)
+      ? (settings.randomSeed ? randomSeed() : limitSeed(values[runRoles.seed.id]))
       : null
     const submissions = planSubmissions({ roles: runRoles, baseInputs, count: settings.count, seed })
     const historyParams = {
