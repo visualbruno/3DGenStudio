@@ -17,8 +17,8 @@
 //    between tool calls reach the transcript instead of an empty pause.
 import Anthropic from '@anthropic-ai/sdk';
 
-const FALLBACK_MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
-const UPDATES_MODELS = new Set(['claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
+const UPDATES_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-sonnet-5-5']);
 
 export async function runAnthropic({ apiKey, model, effort, system, session, history, userText, emit, signal, maxTurns = 40 }) {
   if (!apiKey) throw new Error('No Anthropic API key. Add one in Settings > AI Agent, or pick Claude Code to use your subscription.');
@@ -75,7 +75,9 @@ export async function runAnthropic({ apiKey, model, effort, system, session, his
         inputTokens: message.usage.input_tokens,
         cacheReadTokens: message.usage.cache_read_input_tokens || 0,
         cacheWriteTokens: message.usage.cache_creation_input_tokens || 0,
-        outputTokens: message.usage.output_tokens
+        outputTokens: message.usage.output_tokens,
+        // The model that answered (a refusal fallback may differ from the one asked).
+        model: message.model || model
       });
     }
 

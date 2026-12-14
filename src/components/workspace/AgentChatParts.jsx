@@ -4,9 +4,87 @@ import { useState } from 'react'
 import { BILLING_LABEL } from '../../utils/workspaceAnimate'
 import { formatUsage } from '../../hooks/useAgentChat'
 
-/** The AI picker with what each choice costs and why one is unavailable. */
+const EFFORT_LABELS = {
+  minimal: 'Minimal',
+  low: 'Low (fastest)',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max (slowest)'
+}
+const OTHER = '__other__'
+
+/**
+ * The model and effort pickers for the chosen provider. "Default" = what
+ * Settings (or the provider itself) uses; "Other..." takes any model name.
+ */
+function AgentModelFields({ chat }) {
+  const { models, modelsError, model, setModel, effort, setEffort, efforts, running, provider } = chat
+  const [typing, setTyping] = useState(false)
+  // Typing a name is per provider: switching provider closes the box
+  // (render-time adjustment).
+  const [typingFor, setTypingFor] = useState(provider)
+  if (typingFor !== provider) {
+    setTypingFor(provider)
+    setTyping(false)
+  }
+  if (!models && !modelsError) return null
+  const list = models?.models || []
+  const listed = list.some(m => m.id === model)
+  const labelOf = id => list.find(m => m.id === id)?.label || id
+  const showInput = typing || (model && !listed)
+  const defaultModel = models?.defaultModel ? ` (${labelOf(models.defaultModel)})` : ''
+  const defaultEffort = models?.defaultEffort ? ` (${EFFORT_LABELS[models.defaultEffort] || models.defaultEffort})` : ''
+  return (
+    <>
+      <div className="workspace-agent-models">
+        <label className="workspace-field workspace-agent-models__model">
+          <span className="workspace-field__label">Model</span>
+          <select
+            className="workspace-input"
+            value={showInput ? OTHER : model}
+            disabled={running}
+            onChange={(event) => {
+              const value = event.target.value
+              if (value === OTHER) { setTyping(true); return }
+              setTyping(false)
+              setModel(value)
+            }}
+          >
+            <option value="">Default{defaultModel}</option>
+            {list.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            {models?.custom !== false && <option value={OTHER}>Other…</option>}
+          </select>
+        </label>
+        {efforts.length > 0 && (
+          <label className="workspace-field workspace-agent-models__effort">
+            <span className="workspace-field__label">Effort</span>
+            <select className="workspace-input" value={effort} disabled={running} onChange={event => setEffort(event.target.value)}>
+              <option value="">Default{defaultEffort}</option>
+              {efforts.map(e => <option key={e} value={e}>{EFFORT_LABELS[e] || e}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {showInput && (
+        <input
+          type="text"
+          className="workspace-input"
+          placeholder="Model name, e.g. claude-opus-5-5"
+          value={model}
+          disabled={running}
+          onChange={event => setModel(event.target.value.trim())}
+          aria-label="Model name"
+        />
+      )}
+      {(modelsError || models?.note) && <span className={`workspace-hint${modelsError ? ' workspace-hint--warn' : ''}`}>{modelsError || models.note}</span>}
+    </>
+  )
+}
+
+/** The AI picker with what each choice costs and why one is unavailable, then its model and effort. */
 export function AgentProviderField({ chat, onOpenSettings }) {
-  const { providers, provider, setProvider, providersError, current, running } = chat
+  const { providers, provider, setProvider, providersError, current, running, model } = chat
   return (
     <>
       <label className="workspace-field">
@@ -26,11 +104,12 @@ export function AgentProviderField({ chat, onOpenSettings }) {
           <button type="button" className="workspace-inline-link" onClick={onOpenSettings}>Open Settings</button>
         </span>
       )}
+      {current?.available && <AgentModelFields chat={chat} />}
       {current?.available && (
         <span className="workspace-hint">
           {current.billing === 'subscription'
             ? `Uses your ${current.label} login (${current.detail}) - no API key, billed to your subscription.`
-            : `Uses an API key - billed per token${current.model ? ` (${current.model})` : ''}.`}
+            : `Uses an API key - billed per token${(model || current.model) ? ` (${model || current.model})` : ''}.`}
         </span>
       )}
     </>

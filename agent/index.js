@@ -27,10 +27,13 @@ import { randomUUID } from 'node:crypto';
 import { modelSystemPrompt, systemPrompt } from './prompt.js';
 import { agentGroups, openToolSession, interpretToolResult, summarizeToolResult } from './tools.js';
 import { findCli } from './executable.js';
+import { cleanEffort, cleanModel } from './models.js';
 import { runAnthropic } from './providers/anthropic.js';
 import { runOpenAI } from './providers/openai.js';
 import { runClaudeCode } from './providers/claudeCode.js';
 import { runCodex } from './providers/codex.js';
+
+export { listModels } from './models.js';
 
 export const PROVIDERS = [
   { id: 'claude_code', label: 'Claude Code', billing: 'subscription', kind: 'cli' },
@@ -105,7 +108,7 @@ export function cancelRun(runId) {
  * Run one user message. `emit(event)` receives the stream; resolves when the
  * run is over (it never throws - failures become an `error` event).
  */
-export async function runAgent({ settings, baseUrl, notifyMutation, projectId, assetId, assetName, message, conversationId, provider, emit, mode = 'animate', draftId = null, references = [], modelName = '' }) {
+export async function runAgent({ settings, baseUrl, notifyMutation, projectId, assetId, assetName, message, conversationId, provider, emit, mode = 'animate', draftId = null, references = [], modelName = '', model: requestedModel = '', effort: requestedEffort = '' }) {
   sweep();
   const agent = settings?.agent || {};
   const providerId = provider || agent.provider || 'claude_code';
@@ -122,7 +125,11 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
   // every new version the agent reports and sends the newest one back.
   let currentAsset = assetId;
   let currentDraft = draftId;
-  const model = agent.models?.[providerId] || def?.defaultModel || '';
+  // The panel's model / effort pickers win over Settings; blank = Settings,
+  // then the provider's own default. A conversation may change model between
+  // messages (the Claude API drops thinking blocks the new model cannot read).
+  const model = cleanModel(requestedModel) || agent.models?.[providerId] || def?.defaultModel || '';
+  const effort = cleanEffort(requestedEffort) || (providerId === 'anthropic' ? agent.effort || '' : '');
   const groups = agentGroups(mode);
 
   const onAsset = (a) => {
@@ -134,7 +141,7 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
     emit({ type: 'draft', ...d });
   };
   runs.set(runId, { emit, controller, onAsset, onDraft });
-  emit({ type: 'start', runId, conversationId, provider: providerId, model: model || 'default' });
+  emit({ type: 'start', runId, conversationId, provider: providerId, model: model || 'default', effort: effort || 'default' });
 
   const brief = mode === 'model'
     ? modelSystemPrompt({ projectId, draftId: currentDraft, references, name: modelName })
@@ -171,18 +178,18 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
       const common = { system: brief, session, history: conversation.history, userText, emit, signal: controller.signal, maxTurns: agent.maxTurns || 40 };
       let out;
       if (providerId === 'anthropic') {
-        out = await runAnthropic({ ...common, apiKey: settings?.apis?.anthropic?.apiKey, model: model || 'claude-opus-5-5', effort: agent.effort });
+        out = await runAnthropic({ ...common, apiKey: settings?.apis?.anthropic?.apiKey, model: model || 'claude-opus-5-5', effort });
       } else if (providerId === 'openai') {
-        out = await runOpenAI({ ...common, apiKey: settings?.apis?.openai?.apiKey, model, baseUrl: 'https://api.openai.com/v1' });
+        out = await runOpenAI({ ...common, apiKey: settings?.apis?.openai?.apiKey, model, effort, baseUrl: 'https://api.openai.com/v1' });
       } else {
-        out = await runOpenAI({ ...common, apiKey: agent.compatible?.apiKey, model, baseUrl: agent.compatible?.baseUrl, images: agent.compatible?.images !== false });
+        out = await runOpenAI({ ...common, apiKey: agent.compatible?.apiKey, model, effort, baseUrl: agent.compatible?.baseUrl, images: agent.compatible?.images !== false });
       }
       conversation.history = out.history;
     } else {
       const cli = await findCli(providerId === 'claude_code' ? 'claude' : 'codex', providerId === 'claude_code' ? agent.claudePath : agent.codexPath);
       if (!cli.path) throw new Error(`${def.label} is not installed (${cli.error}).`);
       const run = providerId === 'claude_code' ? runClaudeCode : runCodex;
-      const out = await run({ cli: cli.path, model, system: brief, runId, baseUrl, resumeId: conversation.resumeId, userText, emit, signal: controller.signal, groups });
+      const out = await run({ cli: cli.path, model, effort, system: brief, runId, baseUrl, resumeId: conversation.resumeId, userText, emit, signal: controller.signal, groups });
       conversation.resumeId = out.resumeId || conversation.resumeId;
     }
     if (controller.signal.aborted) emit({ type: 'note', text: 'Stopped.' });

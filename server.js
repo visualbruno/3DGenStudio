@@ -39,7 +39,7 @@ import { moveGlbPivot, PIVOT_MODES } from './meshPivot.js';
 import { addMissingNormals } from './meshNormals.js';
 import { previewResponseBody, renderVfxFrames } from './vfxPreview.js';
 import { transferRig } from './meshRigTransfer.js';
-import { runAgent, providerStatus as agentProviderStatus, cancelRun as cancelAgentRun, postArtifact as postAgentArtifact } from './agent/index.js';
+import { runAgent, providerStatus as agentProviderStatus, cancelRun as cancelAgentRun, postArtifact as postAgentArtifact, listModels as listAgentModels } from './agent/index.js';
 // The self-managed PostgreSQL for a shared server that is not running Docker.
 import * as pgEmbedded from './pgEmbedded.js';
 import { mountAuth, resolveJwtSecret, seedAdminFromEnv } from './auth.js';
@@ -658,8 +658,17 @@ if (SERVER_MODE !== 'server') {
     }
   });
 
+  // The models (and effort levels) a provider offers, for the panels' pickers.
+  app.get('/api/agent/models', async (req, res) => {
+    try {
+      res.json(await listAgentModels(await getSettings(), String(req.query.provider || '')));
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Failed to list the models' });
+    }
+  });
+
   app.post('/api/agent/runs', async (req, res) => {
-    const { projectId, assetId, assetName, message, conversationId, provider, mode, draftId, references, modelName } = req.body || {};
+    const { projectId, assetId, assetName, message, conversationId, provider, mode, draftId, references, modelName, model, effort } = req.body || {};
     const agentMode = mode === 'model' ? 'model' : 'animate';
     // "Model with AI" works on a model draft (assetId, when given, is a saved
     // model the Workspace shows); "Animate with AI" on a mesh asset.
@@ -694,6 +703,9 @@ if (SERVER_MODE !== 'server') {
         message: message.slice(0, 8000),
         conversationId: typeof conversationId === 'string' ? conversationId : null,
         provider: typeof provider === 'string' ? provider : null,
+        // Checked again in runAgent (a model name or an effort level, else ignored).
+        model: typeof model === 'string' ? model : '',
+        effort: typeof effort === 'string' ? effort : '',
         emit: (event) => {
           if (event.type === 'start') runId = event.runId;
           if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);

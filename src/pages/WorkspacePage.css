@@ -319,6 +319,22 @@
   align-items: center;
 }
 
+/* The AI panels' model + effort pickers, side by side. */
+.workspace-agent-models {
+  display: flex;
+  gap: 8px;
+}
+
+.workspace-agent-models__model {
+  flex: 3 1 0;
+  min-width: 0;
+}
+
+.workspace-agent-models__effort {
+  flex: 2 1 0;
+  min-width: 0;
+}
+
 .workspace-chips {
   display: flex;
   flex-wrap: wrap;

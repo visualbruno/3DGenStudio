@@ -1758,9 +1758,10 @@ export default function SettingsModal({ onClose, initialTab = 'apis' }) {
 
           {activeTab === 'agent' && (
             <section className="settings-section">
-              <h3 className="settings-section-title font-label">AI Agent (Workspace › Animate)</h3>
+              <h3 className="settings-section-title font-label">AI Agent (Workspace › Animate / Model)</h3>
               <p className="settings-hint" style={{ margin: '0 0 12px' }}>
-                The Animate module's AI. <strong>Claude Code</strong> and <strong>OpenAI Codex</strong> use your own installed, logged-in CLI - billed to your subscription, no API key.
+                The AI of the Workspace's Animate and Model modules. The models and effort set here are the defaults: each panel can pick another model and effort for its messages.
+                {' '}<strong>Claude Code</strong> and <strong>OpenAI Codex</strong> use your own installed, logged-in CLI - billed to your subscription, no API key.
                 The <strong>APIs</strong> need a key and bill per token; <strong>OpenAI-compatible</strong> covers a local server such as LM Studio or Ollama.
               </p>
               <div className="settings-grid">

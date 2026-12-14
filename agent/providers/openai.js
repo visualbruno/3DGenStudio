@@ -14,7 +14,7 @@ function cleanSchema(schema) {
   return rest;
 }
 
-export async function runOpenAI({ baseUrl, apiKey, model, system, session, history, userText, emit, signal, images = true, maxTurns = 40 }) {
+export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, session, history, userText, emit, signal, images = true, maxTurns = 40 }) {
   if (!model) throw new Error('No model set for this provider. Choose one in Settings > AI Agent.');
   const url = `${String(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
   const tools = session.tools.map(t => ({
@@ -25,6 +25,9 @@ export async function runOpenAI({ baseUrl, apiKey, model, system, session, histo
     ? [...history, { role: 'user', content: userText }]
     : [{ role: 'system', content: `${system}\n\n${session.instructions}` }, { role: 'user', content: userText }];
 
+  // Reasoning effort only for models that take it: a model that refuses the
+  // field is asked again without it, once per run.
+  let reasoningEffort = effort || '';
   for (let turn = 0; turn < maxTurns; turn += 1) {
     if (signal.aborted) break;
     let res;
@@ -32,7 +35,7 @@ export async function runOpenAI({ baseUrl, apiKey, model, system, session, histo
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-        body: JSON.stringify({ model, messages, tools, tool_choice: 'auto' }),
+        body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) }),
         signal
       });
     } catch (err) {
@@ -40,6 +43,12 @@ export async function runOpenAI({ baseUrl, apiKey, model, system, session, histo
       throw new Error(`Could not reach ${url}: ${err.message}`);
     }
     const body = await res.json().catch(() => ({}));
+    if (!res.ok && res.status === 400 && reasoningEffort && /reasoning[_ ]effort/i.test(JSON.stringify(body))) {
+      emit({ type: 'note', text: `${model} does not take an effort level - continuing without it.` });
+      reasoningEffort = '';
+      turn -= 1;
+      continue;
+    }
     if (!res.ok) {
       const detail = body?.error?.message || JSON.stringify(body).slice(0, 300);
       if (res.status === 401) throw new Error(`The API key was rejected (401): ${detail}`);
@@ -51,7 +60,7 @@ export async function runOpenAI({ baseUrl, apiKey, model, system, session, histo
     messages.push(msg);
     if (msg.content) emit({ type: 'text', delta: msg.content });
     emit({ type: 'turn_end' });
-    if (body.usage) emit({ type: 'usage', inputTokens: body.usage.prompt_tokens, outputTokens: body.usage.completion_tokens });
+    if (body.usage) emit({ type: 'usage', inputTokens: body.usage.prompt_tokens, outputTokens: body.usage.completion_tokens, model: body.model || model });
 
     const calls = msg.tool_calls || [];
     if (!calls.length) break;

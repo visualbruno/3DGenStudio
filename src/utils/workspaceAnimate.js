@@ -9,6 +9,16 @@ export async function fetchAgentProviders() {
   return res.json()
 }
 
+/**
+ * The models a provider offers: { models: [{ id, label, efforts }], efforts,
+ * custom, defaultModel, defaultEffort, note?, error? }.
+ */
+export async function fetchAgentModels(provider) {
+  const res = await fetch(`${API_BASE}/agent/models?provider=${encodeURIComponent(provider)}`)
+  if (!res.ok) throw new Error(`Could not list the models (${res.status})`)
+  return res.json()
+}
+
 export async function cancelAgentRun(runId) {
   if (!runId) return
   await fetch(`${API_BASE}/agent/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }).catch(() => {})
@@ -18,7 +28,7 @@ export async function cancelAgentRun(runId) {
  * Start a run and feed every event to `onEvent` until the stream ends.
  * `signal` aborts the request - the server then stops the run too.
  */
-// The body: { projectId, message, conversationId, provider } plus, for
+// The body: { projectId, message, conversationId, provider, model?, effort? } plus, for
 // "Animate with AI", { assetId, assetName }; for "Model with AI", { mode:
 // 'model', draftId, references, modelName, assetId? }.
 export async function runAgentMessage(body, onEvent, signal) {

@@ -21,7 +21,7 @@ import { AGENT_TOOL_GROUPS } from '../tools.js';
 const STDIO_BRIDGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'mcp', 'stdio.js');
 const toml = s => `"${String(s).replace(/\\/g, '/').replace(/"/g, '\\"')}"`;
 
-export async function runCodex({ cli, model, system, runId, baseUrl, resumeId, userText, emit, signal, groups = AGENT_TOOL_GROUPS }) {
+export async function runCodex({ cli, model, effort = '', system, runId, baseUrl, resumeId, userText, emit, signal, groups = AGENT_TOOL_GROUPS }) {
   const dir = runDirectory(runId);
   const electron = Boolean(process.versions.electron);
   const envTable = [
@@ -33,7 +33,9 @@ export async function runCodex({ cli, model, system, runId, baseUrl, resumeId, u
     `mcp_servers.genstudio.command=${toml(process.execPath)}`,
     `mcp_servers.genstudio.args=[${toml(STDIO_BRIDGE)},"--tools=${groups.join(',')}"]`,
     `mcp_servers.genstudio.env={${envTable}}`,
-    'approval_policy="never"'
+    'approval_policy="never"',
+    // Reasoning effort is a config key in Codex (no flag of its own).
+    ...(['minimal', 'low', 'medium', 'high'].includes(effort) ? [`model_reasoning_effort="${effort}"`] : [])
   ];
   const args = ['exec'];
   if (resumeId) args.push('resume', resumeId);

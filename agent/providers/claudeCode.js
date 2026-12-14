@@ -13,6 +13,7 @@
 //   --setting-sources ""                       ignore the user's hooks/settings
 //   --append-system-prompt-file <file>         our brief
 //   --resume <session>                         follow-up messages
+//   --model <name> --effort <level>            the panel's pickers (low..max)
 // The run id rides in an HTTP header on the MCP connection, so the tools can
 // mirror previews and new versions into this run's stream.
 //
@@ -27,7 +28,7 @@ import { summarizeToolResult, interpretToolResult, AGENT_TOOL_GROUPS } from '../
 
 const PREFIX = 'mcp__genstudio__';
 
-export async function runClaudeCode({ cli, model, system, runId, baseUrl, resumeId, userText, emit, signal, groups = AGENT_TOOL_GROUPS }) {
+export async function runClaudeCode({ cli, model, effort = '', system, runId, baseUrl, resumeId, userText, emit, signal, groups = AGENT_TOOL_GROUPS }) {
   const dir = runDirectory(runId);
   const mcpPath = path.join(dir, 'mcp.json');
   const systemPath = path.join(dir, 'system.txt');
@@ -52,6 +53,7 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
     '--append-system-prompt-file', systemPath
   ];
   if (model) args.push('--model', model);
+  if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   if (resumeId) args.push('--resume', resumeId);
 
   const env = { ...process.env };
@@ -59,6 +61,7 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
   delete env.ANTHROPIC_AUTH_TOKEN;
 
   let sessionId = resumeId || null;
+  let initModel = '';
   let sawResult = false;
   const toolNames = new Map();
   const { child, done } = launch(cli, args, {
@@ -70,6 +73,7 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
       try { ev = JSON.parse(line); } catch { return; }
       if (ev.session_id) sessionId = ev.session_id;
       if (ev.type === 'system' && ev.subtype === 'init') {
+        if (ev.model) initModel = ev.model;
         const mine = (ev.mcp_servers || []).find(s => s.name === 'genstudio');
         if (mine && mine.status && !['connected', 'pending'].includes(mine.status)) {
           emit({ type: 'note', text: `Claude Code could not connect to the app's tools (MCP status: ${mine.status}).` });
@@ -104,7 +108,9 @@ export async function runClaudeCode({ cli, model, system, runId, baseUrl, resume
           cacheWriteTokens: ev.usage?.cache_creation_input_tokens,
           outputTokens: ev.usage?.output_tokens,
           costUsd: ev.total_cost_usd,
-          subscription: true
+          subscription: true,
+          // The models that answered (the main one first).
+          model: Object.keys(ev.modelUsage || {})[0] || initModel || ''
         });
         if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) {
           emit({ type: 'error', message: `Claude Code stopped: ${ev.result || ev.subtype}` });
