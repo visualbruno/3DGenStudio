@@ -1,0 +1,128 @@
+{
+  "1": {
+    "inputs": {
+      "guidance_scale": 7.5,
+      "steps": 30,
+      "seed": 123456,
+      "scheduler": "FlowMatchEulerDiscreteScheduler",
+      "pipeline": [
+        "2",
+        0
+      ],
+      "front": [
+        "32",
+        0
+      ],
+      "left": [
+        "32",
+        2
+      ],
+      "right": [
+        "32",
+        3
+      ],
+      "back": [
+        "32",
+        1
+      ]
+    },
+    "class_type": "Hy3DGenerateMeshMultiView",
+    "_meta": {
+      "title": "Hy3DGenerateMeshMultiView",
+      "aux_id": "visualbruno/ComfyUI-Hunyuan3DWrapper",
+      "ver": "8b181308f3de90688b217b531a1dadc2cfdf43b2"
+    }
+  },
+  "2": {
+    "inputs": {
+      "model": "hunyuan3d-dit-v2-mv-fp16.safetensors",
+      "is_mini_turbo": false,
+      "attention_mode": "sdpa",
+      "cublas_ops": false
+    },
+    "class_type": "Hy3DModelLoader",
+    "_meta": {
+      "title": "Hy3DModelLoader",
+      "aux_id": "visualbruno/ComfyUI-Hunyuan3DWrapper",
+      "ver": "8b181308f3de90688b217b531a1dadc2cfdf43b2"
+    }
+  },
+  "3": {
+    "inputs": {
+      "box_v": 1.01,
+      "octree_resolution": 384,
+      "num_chunks": 128000,
+      "mc_level": 0,
+      "mc_algo": "mc",
+      "enable_flash_vdm": true,
+      "force_offload": false,
+      "vae": [
+        "2",
+        1
+      ],
+      "latents": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "Hy3DVAEDecode",
+    "_meta": {
+      "title": "Hy3D VAE Decode",
+      "aux_id": "visualbruno/ComfyUI-Hunyuan3DWrapper",
+      "ver": "8b181308f3de90688b217b531a1dadc2cfdf43b2"
+    }
+  },
+  "11": {
+    "inputs": {
+      "remove_floaters": true,
+      "remove_degenerate_faces": true,
+      "reduce_faces": true,
+      "max_facenum": 200000,
+      "smooth_normals": false,
+      "trimesh": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "Hy3DPostprocessMesh",
+    "_meta": {
+      "title": "Hy3D Postprocess Mesh",
+      "aux_id": "visualbruno/ComfyUI-Hunyuan3DWrapper",
+      "ver": "8b181308f3de90688b217b531a1dadc2cfdf43b2"
+    }
+  },
+  "23": {
+    "inputs": {
+      "filename_prefix": "MultiViews",
+      "file_format": "glb",
+      "trimesh": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "Hy3D21ExportMesh",
+    "_meta": {
+      "title": "Hunyuan 3D 2.1 Export Mesh",
+      "aux_id": "visualbruno/ComfyUI-Hunyuan3d-2-1",
+      "ver": "9d7ef32509101495a7840b3ae8e718c8d1183305"
+    }
+  },
+  "32": {
+    "inputs": {
+      "front": "",
+      "preprocess": false,
+      "padding": 0,
+      "remove_background": false,
+      "max_size": 2048,
+      "back": "",
+      "left": "",
+      "right": ""
+    },
+    "class_type": "Trellis2SelectImagesForMultiView",
+    "_meta": {
+      "title": "Trellis2 - Select Images For MultiView",
+      "cnr_id": "trellis2",
+      "ver": "4c117c323351b9cfbd6fcaa7e9027da10a9b8011"
+    }
+  }
+}

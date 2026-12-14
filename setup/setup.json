@@ -1748,8 +1748,10 @@
 			"File": "setup/Refine Mesh with Direct3D-V3 MultiView.json",
 			"Inputs": [
 				{ "Node": "8", "Input": "mesh_file",  "Name": "Source Mesh", "Type": "Mesh" },
-				{ "Node": "1", "Input": "image",  "Name": "Front Image", "Type": "Image" },
-				{ "Node": "12", "Input": "image",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "13", "Input": "front",  "Name": "Front Image", "Type": "Image" },
+				{ "Node": "13", "Input": "back",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "13", "Input": "left",  "Name": "Left Image", "Type": "Image" },
+				{ "Node": "13", "Input": "right",  "Name": "Right Image", "Type": "Image" },
 				{ "Node": "10",  "Input": "target_faces",  "Name": "Target Face Number",   "Type": "Number" },
 				{ "Node": "10",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
 				{ "Node": "10",  "Input": "resolution",  "Name": "Resolution",   "Type": "Number", "Enums":[512, 1024,1536] },
@@ -1798,6 +1800,23 @@
 			],
 			"Outputs": [
 				{ "Node": "5", "Name": "Save Mesh", "Type": "Mesh" }
+			]
+		},
+		{
+			"Name": "Gen MultiView Mesh Only with Hy20",
+			"File": "setup/Gen MultiView Mesh Only with Hy20.json",
+			"Inputs": [
+				{ "Node": "32", "Input": "front",  "Name": "Front Image", "Type": "Image" },
+				{ "Node": "32", "Input": "back",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "32", "Input": "left",  "Name": "Left Image", "Type": "Image" },
+				{ "Node": "32", "Input": "right",  "Name": "Right Image", "Type": "Image" },
+				{ "Node": "11",  "Input": "max_facenum",  "Name": "Target Face Number",   "Type": "Number" },
+				{ "Node": "1",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "1",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "1",  "Input": "guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" }
+			],
+			"Outputs": [
+				{ "Node": "23", "Name": "Save Mesh", "Type": "Mesh" }
 			]
 		}		
 	]

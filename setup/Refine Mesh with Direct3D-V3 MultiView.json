@@ -1,15 +1,4 @@
 {
-  "1": {
-    "inputs": {
-      "image": ""
-    },
-    "class_type": "LoadImage",
-    "_meta": {
-      "title": "Front Image",
-      "cnr_id": "comfy-core",
-      "ver": "0.46.0"
-    }
-  },
   "4": {
     "inputs": {
       "model": "Direct3D-V3-1.1-INT8",
@@ -20,8 +9,8 @@
     "class_type": "Direct3DV3ModelLoader",
     "_meta": {
       "title": "Load Direct3D-V3 Model",
-      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
-      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "93696a41472c4c7495ff37811c0a7f69dcc13282"
     }
   },
   "6": {
@@ -37,7 +26,7 @@
     "_meta": {
       "title": "Save 3D Model",
       "cnr_id": "comfy-core",
-      "ver": "0.46.0"
+      "ver": "0.48.0"
     }
   },
   "8": {
@@ -48,22 +37,8 @@
     "class_type": "Direct3DV3LoadMesh",
     "_meta": {
       "title": "Load Mesh",
-      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
-      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
-    }
-  },
-  "9": {
-    "inputs": {
-      "mask": [
-        "1",
-        1
-      ]
-    },
-    "class_type": "InvertMask",
-    "_meta": {
-      "title": "Invert Mask",
-      "cnr_id": "comfy-core",
-      "ver": "0.46.0"
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "93696a41472c4c7495ff37811c0a7f69dcc13282"
     }
   },
   "10": {
@@ -82,56 +57,49 @@
         0
       ],
       "image": [
-        "1",
+        "13",
         0
       ],
       "coarse_mesh": [
         "8",
         0
       ],
-      "mask": [
-        "9",
-        0
-      ],
       "back_image": [
-        "12",
-        0
+        "13",
+        1
       ],
-      "back_mask": [
-        "11",
-        0
+      "left_image": [
+        "13",
+        2
+      ],
+      "right_image": [
+        "13",
+        3
       ]
     },
     "class_type": "Direct3DV3RefineMeshMultiview",
     "_meta": {
       "title": "Direct3D-V3 Refine Mesh (Multiview)",
-      "aux_id": "visualbruno/ComfyUI-Direct3D-V3",
-      "ver": "e904e1c3a50de12709b18f588f0fa5edfd19ddfe"
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "93696a41472c4c7495ff37811c0a7f69dcc13282"
     }
   },
-  "11": {
+  "13": {
     "inputs": {
-      "mask": [
-        "12",
-        1
-      ]
+      "front": "",
+      "preprocess": false,
+      "padding": 0,
+      "remove_background": false,
+      "max_size": 2048,
+      "back": "",
+      "left": "",
+      "right": ""
     },
-    "class_type": "InvertMask",
+    "class_type": "Trellis2SelectImagesForMultiView",
     "_meta": {
-      "title": "Invert Mask",
-      "cnr_id": "comfy-core",
-      "ver": "0.46.0"
-    }
-  },
-  "12": {
-    "inputs": {
-      "image": ""
-    },
-    "class_type": "LoadImage",
-    "_meta": {
-      "title": "Back Image",
-      "cnr_id": "comfy-core",
-      "ver": "0.46.0"
+      "title": "Trellis2 - Select Images For MultiView",
+      "cnr_id": "trellis2",
+      "ver": "4c117c323351b9cfbd6fcaa7e9027da10a9b8011"
     }
   }
 }
