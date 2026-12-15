@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from ..config import MAX_UPLOAD_BYTES
 from ..meshio import (export_mesh, load_mesh, load_mesh_vertex_normals, load_scene,
                       mesh_stats, scene_to_mesh)
-from ..schemas import (AutoRetopoOptions, AutoUvOptions, BakeOptions, CollisionOptions,
+from ..schemas import (AutoRetopoOptions, AutoUvOptions, BakeOptions, BeautyOptions, CollisionOptions,
                        ImpostorOptions,
                        ConvertOptions, FitOptions, FlattenOptions, HiddenFaceOptions, InspectOptions,
                        RepairOptions, SegmentOptions, ShapeSkeletonOptions)
@@ -44,6 +44,7 @@ from ..services.collision import run_collision
 from ..services.treegen.impostor import bake_impostor
 from ..services.convert_fbx import run_convert_fbx
 from ..services.inspect import run_inspect
+from ..services.mesh_beauty import render_beauty
 from ..services.mesh_thumbnail import render_mesh_thumbnail
 from ..services.repair import run_repair
 from ..services.segment import run_segment
@@ -469,6 +470,31 @@ async def thumbnail(meshFile: UploadFile = File(...)) -> dict:
     except Exception as exc:  # noqa: BLE001 — surface as a clean HTTP error
         raise HTTPException(status_code=500, detail=f"Thumbnail render failed: {exc}") from exc
     return {"preview_b64": base64.b64encode(png).decode("ascii")}
+
+@router.post("/beauty")
+async def beauty(
+    meshFile: UploadFile = File(...),
+    options: str | None = Form(None),
+) -> dict:
+    """Path-traced shots of a model (headless Blender, Cycles) for "Model with AI".
+
+    The cameras and the light come resolved from modeling/render.js, so a shot
+    frames and lights the model like the fast JS preview. JSON, not SSE: one
+    body with every PNG base64 in `images_b64`, the device Cycles used and the
+    seconds it took.
+    """
+    opts = _parse_options(options, BeautyOptions)
+    data = await _read_upload(meshFile)
+    try:
+        result = await run_in_threadpool(render_beauty, data, opts.model_dump())
+    except Exception as exc:  # noqa: BLE001 - surface as a clean HTTP error
+        raise HTTPException(status_code=500, detail=f"Beauty render failed: {exc}") from exc
+    return {
+        "images_b64": [base64.b64encode(png).decode("ascii") for png in result["images"]],
+        "device": result.get("device"),
+        "seconds": result.get("seconds"),
+    }
+
 
 @router.post("/impostor")
 async def impostor(

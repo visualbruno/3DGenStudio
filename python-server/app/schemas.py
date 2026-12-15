@@ -747,3 +747,39 @@ class ShapeSkeletonOptions(BaseModel):
     spur_min: float = Field(default=2.0, ge=0.0, le=20.0)
     min_component: float = Field(default=0.02, ge=0.0, le=0.5)
     device: str = Field(default="auto")
+
+
+class BeautyCamera(BaseModel):
+    """One shot, in glTF space (Y up, metres) - as modeling/render.js resolved it."""
+
+    position: list[float] = Field(min_length=3, max_length=3)
+    target: list[float] = Field(min_length=3, max_length=3)
+    fov: float = Field(default=35.0, ge=5.0, le=120.0, description="Vertical field of view, degrees.")
+
+
+class BeautyLook(BaseModel):
+    """The light of a beauty render: modeling/render.js beautySetup().look (linear colours)."""
+
+    sunDir: list[float] = Field(min_length=3, max_length=3, description="Toward the sun, glTF space.")
+    sunColor: list[float] = Field(min_length=3, max_length=3, description="Linear rgb x strength.")
+    softness: float = Field(default=0.3, ge=0.0, le=1.0)
+    skyStrength: float = Field(default=0.75, ge=0.0, le=20.0)
+    envTop: list[float] = Field(min_length=3, max_length=3)
+    envHorizon: list[float] = Field(min_length=3, max_length=3)
+    bgTop: list[float] = Field(min_length=3, max_length=3)
+    bgHorizon: list[float] = Field(min_length=3, max_length=3)
+    groundAlbedo: list[float] = Field(min_length=3, max_length=3)
+    ground: bool = True
+    exposure: float = Field(default=0.0, ge=-10.0, le=10.0)
+    sceneRadius: float = Field(default=1.0, gt=0.0)
+
+
+class BeautyOptions(BaseModel):
+    """Options for `/meshes/beauty`: path-traced shots of a model (Blender Cycles)."""
+
+    cameras: list[BeautyCamera] = Field(min_length=1, max_length=4)
+    look: BeautyLook
+    size: int = Field(default=512, ge=128, le=1536, description="Pixels per shot (square).")
+    samples: int = Field(default=64, ge=4, le=2048, description="Path-tracing samples (denoised).")
+    clay: bool = Field(default=False, description="One matte grey for every model part.")
+    device: Literal["auto", "cpu", "gpu"] = Field(default="auto", description="auto = a GPU when Cycles finds one.")

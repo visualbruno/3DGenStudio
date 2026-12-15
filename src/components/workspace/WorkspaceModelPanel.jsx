@@ -28,6 +28,7 @@ const TOOL_LABELS = {
   view_references: 'Looking at the references',
   model_ops: 'Modeling',
   view_model: 'Looking at the model',
+  render_shot: 'Rendering a lit shot',
   compare_to_reference: 'Comparing with the references',
   inspect_model: 'Checking the model',
   save_model: 'Saving'

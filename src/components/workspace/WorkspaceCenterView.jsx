@@ -21,7 +21,9 @@ function formatDate(timestamp) {
 }
 
 const VIEW_SETTINGS_KEY = 'workspace.meshView.v1'
-const DEFAULT_VIEW_SETTINGS = { wireframe: false, shading: 'textured', texture: 'pbr', skeleton: true }
+// light: 'model' = a model that carries its own look (Model with AI) is shown
+// in it; 'studio' = the viewer's neutral lights for every mesh.
+const DEFAULT_VIEW_SETTINGS = { wireframe: false, shading: 'textured', texture: 'pbr', skeleton: true, light: 'model' }
 
 // Per-viewer convenience: the display mode survives a reload when storage works.
 function readViewSettings() {
@@ -46,6 +48,7 @@ function writeViewSettings(settings) {
 function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = false }) {
   const [stats, setStats] = useState(null)
   const [rigged, setRigged] = useState(false)
+  const [hasLook, setHasLook] = useState(false)
   const [clips, setClips] = useState([])
   const [clip, setClip] = useState(null)
   const [appliedRequest, setAppliedRequest] = useState(null)
@@ -57,7 +60,7 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
   }
   return (
     <div className="workspace-center__mesh">
-      <WorkspaceViewToolbar settings={view} onChange={onViewChange} rigged={rigged} />
+      <WorkspaceViewToolbar settings={view} onChange={onViewChange} rigged={rigged} hasLook={hasLook} />
       {clips.length > 0 && (
         <div className="workspace-center__clips" role="toolbar" aria-label="Animations">
           <span className="material-symbols-outlined" title="Animations in this mesh">animation</span>
@@ -95,9 +98,11 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
         showSkeleton={rigged && (Boolean(view.skeleton) || showBoneLabels)}
         showBoneNames={rigged && showBoneLabels}
         animationClip={clip}
-        onModelLoaded={({ stats: loaded, isRigged, clips: loadedClips }) => {
+        useModelLook={view.light !== 'studio'}
+        onModelLoaded={({ stats: loaded, isRigged, hasLook: loadedLook, clips: loadedClips }) => {
           setStats(loaded || null)
           setRigged(Boolean(isRigged))
+          setHasLook(Boolean(loadedLook))
           setClips(Array.isArray(loadedClips) ? loadedClips : [])
         }}
       />

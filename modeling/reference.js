@@ -25,6 +25,7 @@ import { decodePng, downscaleRgba } from '../vfx/png.js';
 import { composeGrid, drawText } from '../animation/render.js';
 import { VIEW_BASES } from './geom.js';
 import { drawGrid, focusFrame, frameFor, gatherDraw, mergeItems, renderView } from './view.js';
+import { prepareLit, renderLitView } from './render.js';
 
 const BG = [24, 26, 30];
 const MARGIN = 1.08;
@@ -339,9 +340,12 @@ function regions(diff, S, value) {
  * focus = { min, max } world box to zoom every view onto (or null).
  * Returns { views: [...metrics], png } - one row of 4 tiles per reference.
  */
-export function compareWithReferences(compiled, references, { size = 256, focus = null } = {}) {
+export function compareWithReferences(compiled, references, { size = 256, focus = null, shading = 'flat' } = {}) {
   const items = gatherDraw(compiled, {});
   const merged = items.length ? mergeItems(items) : null;
+  // Lit: the model tile shows the materials in the model's light (the
+  // silhouette score is measured on the flat masks either way).
+  const lit = merged && shading === 'lit' ? prepareLit(compiled) : null;
   let vertexPart = null;
   if (merged) {
     vertexPart = new Int32Array(merged.positions.length / 3);
@@ -391,7 +395,7 @@ export function compareWithReferences(compiled, references, { size = 256, focus 
     }
     const { mask: refMask, tile: refTile } = referenceTiles(image, tileSil, small, toSource, tileFrame, size);
     const mMask = modelMask(merged, basis, tileFrame, size);
-    const modelTile = renderView(merged, ref.view, { size, frame: tileFrame, title: '' });
+    const modelTile = lit ? renderLitView(lit, ref.view, tileFrame, size) : renderView(merged, ref.view, { size, frame: tileFrame, title: '' });
     const outTile = outlineTile(refTile, modelIds(merged, vertexPart, basis, tileFrame, size), size);
     // A pixel is only missing (or extra) when the other silhouette has nothing
     // within a pixel of it: thin legs and rails are a few pixels wide, and a

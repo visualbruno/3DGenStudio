@@ -118,6 +118,10 @@ function normalizeLoadedModel(asset, fitMode = 'ground') {
     object: container,
     target,
     cameraPosition,
+    // "Model with AI" files carry the model's look (sky, sun, ground) and the
+    // viewer can light them with it: kept with where the model was placed.
+    look: readModelLook(asset),
+    placement: { scale: root.scale.x, offset: root.position.clone() },
     // glTF clips, played by ClipPlayer when the caller picks one.
     animations: Array.isArray(asset?.animations) ? asset.animations : [],
     stats: { vertexCount, faceCount }
@@ -294,6 +298,147 @@ function ClipPlayer({ root, clip }) {
   return null
 }
 
+// ---- the model's own look ------------------------------------------------------
+// Models from "Model with AI" (modeling/glb.js) store their look, resolved, in
+// extras.genstudio.look: linear colours, model-space metres. The viewer lights
+// them like modeling/render.js does - the sky as backdrop and as image-based
+// light, the sun with its shadow, the ground fading into the horizon - so the
+// Workspace shows what render_shot showed the AI.
+
+const isVec3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+
+function readModelLook(asset) {
+  const look = asset?.userData?.genstudio?.look
+  if (!look || typeof look !== 'object') return null
+  const vectors = ['sunDir', 'sunColor', 'envTop', 'envHorizon', 'bgTop', 'bgHorizon', 'groundAlbedo', 'center']
+  if (!vectors.every(key => isVec3(look[key])) || !(look.sceneRadius > 0)) return null
+  return look
+}
+
+const linearColor = c => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace)
+const mixColor = (a, b, t) => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t)
+
+/** An equirectangular gradient (colour by elevation y = -1..1), linear half floats. */
+function gradientTexture(colorAt) {
+  // 256 wide although every column is the same: PMREMGenerator sizes its cube
+  // from width / 4, and a 4-pixel source prefilters to black.
+  const width = 256
+  const height = 128
+  const data = new Uint16Array(width * height * 4)
+  for (let row = 0; row < height; row += 1) {
+    // Equirect rows: v = 0.5 + asin(y) / pi, and row 0 is v = 0 (straight down).
+    const y = Math.sin((((row + 0.5) / height) - 0.5) * Math.PI)
+    const c = colorAt(y).map(v => THREE.DataUtils.toHalfFloat(v))
+    const one = THREE.DataUtils.toHalfFloat(1)
+    for (let x = 0; x < width; x += 1) {
+      const i = (row * width + x) * 4
+      data[i] = c[0]
+      data[i + 1] = c[1]
+      data[i + 2] = c[2]
+      data[i + 3] = one
+    }
+  }
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.HalfFloatType)
+  texture.mapping = THREE.EquirectangularReflectionMapping
+  texture.colorSpace = THREE.LinearSRGBColorSpace
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+// The light that reaches the model from every direction (render.js renderCamera:
+// the sky gradient above, the lit ground below).
+function skyLight(look) {
+  const ks = look.skyStrength ?? 1
+  const level = (look.envHorizon[0] + look.envHorizon[1] + look.envHorizon[2]) / 3
+  const sunUp = Math.max(0, look.sunDir[1])
+  return (y) => {
+    if (y >= 0) return mixColor(look.envHorizon, look.envTop, Math.sqrt(y)).map(c => c * ks)
+    if (look.ground === false) return look.envHorizon.map(c => c * 0.5 * ks)
+    return look.groundAlbedo.map(c => c * (0.35 * level + 0.08 * sunUp) * ks)
+  }
+}
+
+// What the camera sees behind the model (render.js skyInto, without the sun glow).
+function backdrop(look) {
+  return (y) => (y >= 0
+    ? mixColor(look.bgHorizon, look.bgTop, Math.sqrt(y))
+    : look.bgHorizon.map(c => c * (1 - 0.45 * Math.min(1, -y * 3))))
+}
+
+function ModelLook({ look, placement, showShadows }) {
+  const { scene, gl } = useThree()
+  const scale = placement?.scale || 1
+  const offset = useMemo(() => placement?.offset || new THREE.Vector3(), [placement])
+  // The viewer resizes every model to ~2 units: distances scale with it.
+  const radius = Math.max(1e-4, look.sceneRadius) * scale
+  const groundY = offset.y
+  const center = useMemo(() => new THREE.Vector3(...look.center).multiplyScalar(scale).add(offset), [look, scale, offset])
+  const textures = useMemo(() => {
+    // The sky light goes through PMREM explicitly (prefiltered for every
+    // roughness): left to the renderer, the small gradient lit nothing.
+    const source = gradientTexture(skyLight(look))
+    const generator = new THREE.PMREMGenerator(gl)
+    const target = generator.fromEquirectangular(source)
+    generator.dispose()
+    source.dispose()
+    return { sky: target.texture, skyTarget: target, backdrop: gradientTexture(backdrop(look)) }
+  }, [look, gl])
+
+  /* eslint-disable react-hooks/immutability -- the three.js scene and renderer are mutable by design */
+  useEffect(() => {
+    const previous = { background: scene.background, environment: scene.environment, fog: scene.fog, exposure: gl.toneMappingExposure }
+    scene.background = textures.backdrop
+    scene.environment = textures.sky
+    // render.js fades the ground into the horizon by 1 - exp(-(d / 14r)^2):
+    // exactly FogExp2 at density 1 / 14r. The model's materials ignore it.
+    scene.fog = look.ground === false ? null : new THREE.FogExp2(linearColor(look.bgHorizon), 1 / (14 * radius))
+    gl.toneMappingExposure = 2 ** (Number(look.exposure) || 0)
+    return () => {
+      scene.background = previous.background
+      scene.environment = previous.environment
+      scene.fog = previous.fog
+      gl.toneMappingExposure = previous.exposure
+      textures.skyTarget.dispose()
+      textures.backdrop.dispose()
+    }
+  }, [scene, gl, textures, look, radius])
+  /* eslint-enable react-hooks/immutability */
+
+  const sun = useMemo(() => {
+    // render.js lights diffuse surfaces with albedo / pi x sun x N.L, as three's
+    // physical lights do: the strength carries over as the intensity.
+    const peak = Math.max(...look.sunColor, 1e-6)
+    const light = new THREE.DirectionalLight(linearColor(look.sunColor.map(c => c / peak)), peak)
+    const toward = new THREE.Vector3(...look.sunDir).normalize()
+    light.position.copy(center).addScaledVector(toward, radius * 6)
+    light.target.position.copy(center)
+    light.castShadow = showShadows && toward.y > 0
+    const extent = radius * 2.5
+    Object.assign(light.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: radius * 0.5, far: radius * 12 })
+    light.shadow.camera.updateProjectionMatrix()
+    light.shadow.mapSize.set(2048, 2048)
+    light.shadow.bias = -0.0002
+    light.shadow.normalBias = radius * 0.01
+    return light
+  }, [look, center, radius, showShadows])
+  useEffect(() => () => sun.dispose(), [sun])
+
+  return (
+    <>
+      <primitive object={sun} />
+      <primitive object={sun.target} />
+      {look.ground !== false && (
+        <mesh rotation-x={-Math.PI / 2} position={[center.x, groundY, center.z]} receiveShadow>
+          <circleGeometry args={[radius * 60, 96]} />
+          <meshStandardMaterial color={linearColor(look.groundAlbedo)} roughness={0.9} metalness={0} />
+        </mesh>
+      )}
+    </>
+  )
+}
+
 function CameraController({ autoRotate, target, cameraPosition }) {
   const { camera } = useThree()
   const controlsRef = useRef(null)
@@ -339,7 +484,10 @@ export default function Viewer({
   animationClip = null,
   onModelLoaded = null,
   lightIntensity = 2.2,
-  fitMode = 'ground'
+  fitMode = 'ground',
+  // Light a model that carries its own look (a "Model with AI" GLB) with it:
+  // its sky, sun and ground replace the studio lights and the grid.
+  useModelLook = false
 }) {
   const [modelState, setModelState] = useState(null)
   // Kept in a ref so an inline `onModelLoaded` arrow from the parent doesn't
@@ -396,6 +544,12 @@ export default function Viewer({
     const modelClone = skinned ? cloneSkinned(modelState.object) : modelState.object.clone(true)
     applyDisplayMaterial(modelClone, showNormals, showShadows, showAlbedo, showSolid)
     applyWireframeOverlay(modelClone, showWireframe, { color: wireframeColor, opacity: wireframeOpacity })
+    // The look's fog only fades the far ground: the model stays clear.
+    modelClone.traverse(child => {
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+        if (material && material.fog) { material.fog = false; material.needsUpdate = true }
+      }
+    })
     return modelClone
   }, [modelState, modelUrl, showNormals, showShadows, showAlbedo, showSolid, showWireframe, wireframeColor, wireframeOpacity])
 
@@ -424,6 +578,7 @@ export default function Viewer({
     onModelLoadedRef.current?.({
       modelUrl,
       isRigged: Boolean(skeleton?.jointCount),
+      hasLook: Boolean(modelState.look),
       stats: modelState.stats || null,
       clips: (modelState.animations || []).map(clip => ({ name: clip.name, duration: Math.round(clip.duration * 100) / 100 }))
     })
@@ -434,6 +589,7 @@ export default function Viewer({
     return modelState.animations.find(clip => clip.name === animationClip) || null
   }, [animationClip, modelState, modelUrl])
 
+  const modelLook = useModelLook && modelState?.modelUrl === modelUrl ? modelState.look : null
   const cameraTarget = modelState?.modelUrl === modelUrl ? modelState.target : new THREE.Vector3(0, 0.75, 0)
   const cameraPosition = modelState?.modelUrl === modelUrl ? modelState.cameraPosition : new THREE.Vector3(3, 3, 5)
 
@@ -448,6 +604,9 @@ export default function Viewer({
         resize={{ offsetSize: true }}
       >
         <PerspectiveCamera makeDefault position={[3, 3, 5]} />
+        {modelLook && <ModelLook look={modelLook} placement={modelState.placement} showShadows={showShadows} />}
+        {!modelLook && (
+          <>
           <ambientLight intensity={Math.max(lightIntensity * 0.55, 0.35)} />
           <directionalLight
             position={[4, 6, 8]}
@@ -461,6 +620,8 @@ export default function Viewer({
             shadow-camera-far={40}
           />
           <directionalLight position={[-5, 3, -4]} intensity={Math.max(lightIntensity * 0.4, 0.15)} color="#8ff5ff" />
+          </>
+        )}
         <Suspense fallback={null}>
           {renderedModel && <primitive object={renderedModel} />}
             {renderedModel && <ClipPlayer root={renderedModel} clip={activeClip} />}
@@ -474,7 +635,7 @@ export default function Viewer({
                 showNames={showBoneNames && showSkeleton && !activeClip}
               />
             )}
-            {showGrid && (
+            {showGrid && !modelLook && (
               <Grid
                 infiniteGrid
                 fadeDistance={30}
@@ -485,7 +646,7 @@ export default function Viewer({
               />
             )}
         </Suspense>
-        <Environment preset="studio" />
+        {!modelLook && <Environment preset="studio" />}
         <CameraController autoRotate={!modelUrl} target={cameraTarget} cameraPosition={cameraPosition} />
       </Canvas>
     </div>

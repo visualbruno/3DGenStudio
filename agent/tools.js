@@ -91,6 +91,7 @@ export function summarizeToolResult(name, interpreted) {
     if (d.problems?.length) bits.push(`${d.problems.length} failed: ${d.problems[0].id}: ${String(d.problems[0].error).slice(0, 100)}`);
     return bits.join('; ');
   }
+  if (name === 'render_shot') return `${d.shots?.length || 0} shot(s) in ${d.look || 'studio'} light${d.shots?.length ? `: ${d.shots.map(s => s.camera.replace(/_/g, ' ')).join(', ')}` : ''}`;
   if (name === 'compare_to_reference') {
     return (d.views || []).map(v => (v.match !== undefined ? `${v.view} ${Math.round(v.match * 100)}%` : `${v.view}: ${v.note || 'n/a'}`)).join(', ') || d.note || '';
   }

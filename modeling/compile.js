@@ -12,6 +12,7 @@ import { resolveNumber } from './expr.js';
 import { withKernel } from './kernel.js';
 import { normalizeModel } from './doc.js';
 import { applyPoint, placement } from './geom.js';
+import { MATERIALS, MATERIAL_NAMES, materialFromSettings, partMaterial } from './materials.js';
 
 const DEFAULT_COLOR = [0.78, 0.8, 0.84];
 export const CREASE_ANGLE = 40;
@@ -232,7 +233,7 @@ function extractShape(shape) {
 export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) {
   const doc = normalizeModel(rawDoc);
   const started = Date.now();
-  return withKernel((k) => {
+  return withKernel(async (k) => {
     const values = new Map();
     const report = [];
     const seen = new Set();
@@ -243,7 +244,25 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       seen.add(o.id);
       ops.push(o);
     }
-    const { order, cyclic } = evaluationOrder(ops);
+    // Materials first: they depend on nothing, and shapes name them.
+    const { order, cyclic } = evaluationOrder([...ops.filter(o => o.op === 'material'), ...ops.filter(o => o.op !== 'material')]);
+    const presetMaterials = new Map();
+    const findMaterial = (name) => {
+      if (typeof name !== 'string' || !name.trim()) throw new Error('material: give a preset name or a material op id');
+      const id = name.trim();
+      const entry = values.get(id);
+      if (entry) {
+        if (entry.op !== 'material') throw new Error(`material: "${id}" is a ${entry.op} op, not a material op`);
+        if (!entry.ok) throw new Error(`material: "${id}" failed (fix it first)`);
+        entry.usedBy += 1;
+        return { material: entry.material, name: id };
+      }
+      if (MATERIALS[id]) {
+        if (!presetMaterials.has(id)) presetMaterials.set(id, materialFromSettings(id, { preset: id }));
+        return { material: presetMaterials.get(id), name: id };
+      }
+      throw new Error(`material: "${id}" is neither a preset (${MATERIAL_NAMES.join(', ')}) nor a material op id`);
+    };
     for (const raw of order) {
       const spec = OPS[raw.op];
       const entry = { id: raw.id, op: raw.op, ok: false, warnings: [] };
@@ -256,12 +275,15 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       }
       try {
         const a = resolveArgs(spec, raw, doc.params, values);
+        const material = spec.makes === 'shape' && a.material ? findMaterial(a.material) : null;
         const ctx = {
           warn: msg => entry.warnings.push(msg),
           note: info => Object.assign(entry, info),
           refName: (field, index = 0) => (Array.isArray(raw[field]) ? raw[field][index] : raw[field])
         };
         let value = spec.build(a, k, ctx);
+        // A few ops (round_edges) work on a worker thread: their build is async.
+        if (value && typeof value.then === 'function') value = await value;
         if (spec.makes === 'profile') {
           let cs = value;
           if (a.scale !== null && a.scale !== undefined) cs = cs.scale(Array.isArray(a.scale) ? a.scale : [a.scale, a.scale]);
@@ -277,13 +299,18 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
             value = { ...value, points: value.points.map(p => applyPoint(m, p)) };
           }
           entry.points = value.points.length;
+        } else if (spec.makes === 'look') {
+          entry.settings = value.settings;
+        } else if (spec.makes === 'material') {
+          entry.material = materialFromSettings(raw.id, value.settings);
+          entry.usedBy = 0;
         } else {
           if (spec.place) value = placeShape(k, value, a);
           const b = shapeBounds(value);
           if (!b) throw new Error('the result is empty');
           entry.bounds = { min: roundVec(b.min), max: roundVec(b.max) };
           entry.size = roundVec(b.max.map((v, i) => v - b.min[i]));
-          entry.look = { name: a.name, color: a.color, roughness: a.roughness, metallic: a.metallic, output: a.output };
+          entry.look = { name: a.name, color: a.color, roughness: a.roughness, metallic: a.metallic, output: a.output, material };
         }
         entry.kind = value.kind;
         entry.value = value;
@@ -295,6 +322,11 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       values.set(raw.id, entry);
       report.push(entry);
     }
+    for (const e of report) if (e.ok && e.op === 'material' && !e.usedBy) e.warnings.push(`no part uses it: give shapes "material": "${e.id}"`);
+    // The look: the last look op that built (an earlier one is ignored, say so).
+    const looks = report.filter(e => e.ok && e.kind === 'look');
+    for (const e of looks.slice(0, -1)) e.warnings.push(`ignored: the look op "${looks[looks.length - 1].id}" comes later and is the one used`);
+    const lookSettings = looks.length ? looks[looks.length - 1].settings : null;
     for (const raw of cyclic) {
       const entry = { id: raw.id, op: raw.op, ok: false, warnings: [], error: `circular reference: ${raw.id} depends (through ${opRefs(raw).join(', ')}) on itself` };
       values.set(raw.id, entry);
@@ -310,10 +342,17 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       for (const id of opRefs(raw)) if (id !== raw.id) consumed.add(id);
     }
     const parts = [];
-    const look = entry => ({
-      roughness: Math.max(0, Math.min(1, entry.look?.roughness ?? 0.6)),
-      metallic: Math.max(0, Math.min(1, entry.look?.metallic ?? 0))
-    });
+    // A part's material: its op's (a preset or a material op) with the op's
+    // own colour / roughness / metalness on top; plain in its colour otherwise.
+    const look = (entry, color) => {
+      const m = partMaterial(entry.look?.material?.material || null, {
+        color: color || (entry.look?.material ? null : DEFAULT_COLOR),
+        roughness: entry.look?.roughness ?? null,
+        metallic: entry.look?.metallic ?? null,
+        id: entry.id
+      });
+      return { color: m.color, roughness: m.roughness, metallic: m.metallic, material: m, materialName: entry.look?.material?.name || 'plain' };
+    };
     for (const entry of report) {
       if (!entry.ok || entry.kind !== 'shape') continue;
       const out = entry.look?.output;
@@ -340,8 +379,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
             id: `${entry.id}_${suffix}`,
             name: `${entry.look?.name || entry.id}_${suffix}`,
             source: entry.id,
-            color: slot.color,
-            ...look(entry),
+            ...look(entry, slot.color),
             primitives,
             triangles: primitives.reduce((sum, pr) => sum + pr.indices.length / 3, 0),
             bounds: { min: roundVec(min), max: roundVec(max) },
@@ -360,8 +398,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       parts.push({
         id: entry.id,
         name: entry.look?.name || entry.id,
-        color: entry.look?.color || DEFAULT_COLOR,
-        ...look(entry),
+        ...look(entry, entry.look?.color),
         primitives,
         triangles: primitives.reduce((s, p) => s + p.indices.length / 3, 0),
         bounds: entry.bounds,
@@ -416,6 +453,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       if (e.points !== undefined) r.points = e.points;
       if (e.detail !== undefined) r.detail = e.detail;
       if (e.ok && e.kind === 'shape') r.part = parts.some(p => p.id === e.id || p.source === e.id);
+      if (e.ok && e.kind === 'look') r.used = e.settings === lookSettings;
       if (e.ms > 250) r.ms = e.ms;
       return r;
     });
@@ -433,6 +471,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       ops: opsReport,
       parts,
       extras,
+      look: lookSettings,
       failed: opsReport.filter(r => !r.ok).length,
       triangles: parts.reduce((s, p) => s + p.triangles, 0),
       bounds: bounds ? { min: roundVec(bounds.min), max: roundVec(bounds.max) } : null,

@@ -11,8 +11,8 @@ import { Buffer } from 'node:buffer';
 import { findProjectAsset } from '../client.js';
 import { encodePng, downscaleRgba } from '../../vfx/png.js';
 import {
-  applyEdits, compareWithReferences, compileModel, decodeImage, focusBox, modelChecks, modelingGuide, MODEL_FORMAT,
-  readModelDoc, REFERENCE_VIEWS, renderModel, summarizeCompile, vocabularyLine, writeModelGlb
+  applyEdits, beautySetup, CAMERA_NAMES, compareWithReferences, compileModel, decodeImage, focusBox, modelChecks, modelingGuide, MODEL_FORMAT,
+  readModelDoc, REFERENCE_VIEWS, renderModel, renderShots, SKY_NAMES, summarizeCompile, vocabularyLine, writeModelGlb
 } from '../../modeling/index.js';
 import { imageSilhouette } from '../../modeling/reference.js';
 
@@ -60,7 +60,9 @@ export function registerModelingTools(server, { api, notifyMutation }) {
   /** Compile a document and store it (+ GLB) as the draft's next revision. */
   async function storeRevision(draft, doc, { baseRevision = draft.revision, extra = {} } = {}) {
     const compiled = await compileModel(doc);
-    const glb = writeModelGlb(compiled);
+    // The draft's file (the Workspace viewer shows it): 512 px textures, light
+    // and quick while the AI edits; save_model writes the full size.
+    const glb = await writeModelGlb(compiled, { maxTextureSize: 512 });
     const summary = summarizeCompile(compiled);
     const form = new FormData();
     form.append('doc', JSON.stringify(compiled.doc));
@@ -82,7 +84,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
     title: 'Modeling guide',
     description: 'The modeling vocabulary and conventions: every op with its fields and defaults, units and axes, how parts work, the recommended workflow and an example. Read it once before your first model_ops call.',
     inputSchema: {
-      topic: z.string().optional().describe('all (default), conventions, profiles, paths, solids, primitives, combine, deform, organic, character, workflow or example')
+      topic: z.string().optional().describe('all (default), conventions, profiles, paths, solids, primitives, combine, deform, detail, organic, character, look, material, workflow or example')
     },
     annotations: { readOnlyHint: true }
   }, async ({ topic } = {}) => ({ content: [{ type: 'text', text: modelingGuide(topic || 'all') }] }));
@@ -222,15 +224,83 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       focus: z.array(z.string()).optional().describe('Op ids or part names to zoom onto (any built shape, also ones melted into a blend)'),
       grid: z.boolean().optional().describe('Draw world-coordinate grid lines with labels'),
       highlight: z.array(z.string()).optional().describe('Part ids to emphasise'),
-      show: z.array(z.string()).optional().describe('Helper op ids to draw too'),
+      show: z.array(z.string()).optional().describe('Helper op ids to draw too (flat shading only)'),
+      shading: z.enum(['flat', 'lit']).optional().describe('flat (default) reads shapes; lit shows the model in its light - sun, shadows, shine (render_shot for perspective cameras)'),
       size: z.number().int().min(160).max(640).optional().describe('Tile size in pixels (default 320)')
     },
     annotations: { readOnlyHint: true }
-  }, richHandler(async ({ draftId, views, mode, focus, grid, highlight, show, size }) => {
+  }, richHandler(async ({ draftId, views, mode, focus, grid, highlight, show, shading, size }) => {
     const draft = await getDraft(draftId);
     const compiled = await compileModel(draft.doc, { show: show || [] });
-    const view = renderModel(compiled, { views, mode, highlight, extras: compiled.extras, size, focus: focusBox(compiled, focus), grid: Boolean(grid) });
+    const view = renderModel(compiled, { views, mode, highlight, extras: compiled.extras, size, focus: focusBox(compiled, focus), grid: Boolean(grid), shading });
     return { json: { draft: draftRef(draft), ...summarizeCompile(compiled) }, images: [view?.png] };
+  }));
+
+  const cameraSchema = z.union([
+    z.enum(CAMERA_NAMES),
+    z.object({
+      position: z.array(z.number()).length(3).describe('Camera position [x, y, z] in metres'),
+      target: z.array(z.number()).length(3).optional().describe('The point it looks at (default: the centre of the model or the focus)'),
+      fov: z.number().min(10).max(100).optional().describe('Vertical field of view in degrees (default 35; 20 = telephoto, 60 = wide)')
+    })
+  ]);
+
+  // render_shot quality "beauty": the same cameras and light, path-traced by
+  // Blender (python-server app/tools/beauty_worker.py) through the backend.
+  async function beautyShots(draft, compiled, { cameras, focus, mode, look, size, samples }) {
+    const setup = beautySetup(compiled, { cameras: cameras || ['three_quarter', 'eye_level'], focus: focusBox(compiled, focus), look });
+    if (!setup) return { json: { draft: draftRef(draft), note: 'The model has no parts yet.' } };
+    const shotSize = size || 512;
+    const glb = await writeModelGlb(compiled, { maxTextureSize: shotSize > 600 ? 1024 : 512 });
+    const form = new FormData();
+    form.append('meshFile', new Blob([glb], { type: 'model/gltf-binary' }), 'model.glb');
+    form.append('options', JSON.stringify({
+      cameras: setup.shots.map(s => ({ position: s.position, target: s.target, fov: s.fov })),
+      look: setup.look,
+      size: shotSize,
+      samples: samples || 64,
+      clay: mode === 'clay'
+    }));
+    const started = Date.now();
+    let result;
+    try {
+      result = await api.apiForm('POST', '/meshes/beauty', form);
+    } catch (err) {
+      throw new Error(`The beauty render failed: ${err?.message || err}. It needs the Mesh Tools (Python) service with Blender - use quality "fast" (the default) if it is not available.`);
+    }
+    const images = (result?.images_b64 || []).map(b64 => Buffer.from(b64, 'base64'));
+    if (!images.length) throw new Error('The beauty render returned no image.');
+    return {
+      json: { draft: draftRef(draft), quality: 'beauty', look: setup.look.sky, shots: setup.shots, device: result.device, render_seconds: result.seconds, ms: Date.now() - started },
+      images
+    };
+  }
+
+  server.registerTool('render_shot', {
+    title: 'Render a lit shot',
+    description: `SEE how the model LOOKS: a lit render from a real camera - sun with soft shadows, sky light, ambient occlusion in the creases, shiny and matte parts, the model standing on the ground (y = 0), in the model's look op (default: studio). Use it after the shape matches the references, and after colour, material or lighting changes. Shots: ${CAMERA_NAMES.join(', ')} - or a custom {position, target, fov}. 1-4 cameras per call (default three_quarter + eye_level). mode clay = one matte grey for every part: the forms alone. sky tries another light without editing the model. quality "beauty" path-traces the same shots in Blender (Cycles: bounced light, real glass, glowing parts light their surroundings; seconds on a GPU, a minute on a CPU; needs the Mesh Tools service): for the finished model or when the user asks for a final render - judge your work with the fast default. Returns the images and each camera's position (reuse or adjust it).`,
+    inputSchema: {
+      draftId: z.string(),
+      cameras: z.array(cameraSchema).min(1).max(4).optional().describe('Named shots or custom cameras (default ["three_quarter", "eye_level"])'),
+      focus: z.array(z.string()).optional().describe('Op ids or part names to frame instead of the whole model (a face, a buckle)'),
+      mode: z.enum(['color', 'clay']).optional().describe('color = the parts\' colours and materials (default); clay = one matte grey, to judge forms'),
+      sky: z.enum(SKY_NAMES).optional().describe('Render in another sky preset for this call only (the model\'s look op stays as it is)'),
+      size: z.number().int().min(256).max(1024).optional().describe('Pixels per shot (default 512; fast renders stop at 768)'),
+      quality: z.enum(['fast', 'beauty']).optional().describe('fast (default) = the instant preview; beauty = path-traced in Blender, slower'),
+      samples: z.number().int().min(16).max(1024).optional().describe('beauty only: path-tracing samples (default 64; 256 for a final image)')
+    },
+    annotations: { readOnlyHint: true }
+  }, richHandler(async ({ draftId, cameras, focus, mode, sky, size, quality, samples }) => {
+    const draft = await getDraft(draftId);
+    const compiled = await compileModel(draft.doc);
+    const look = sky ? { ...(compiled.look || {}), sky } : undefined;
+    if (quality === 'beauty') return beautyShots(draft, compiled, { cameras, focus, mode, look, size, samples });
+    const result = renderShots(compiled, { cameras: cameras || ['three_quarter', 'eye_level'], focus: focusBox(compiled, focus), mode, look, size: Math.min(768, size || 512) });
+    if (!result) return { json: { draft: draftRef(draft), note: 'The model has no parts yet.' } };
+    return {
+      json: { draft: draftRef(draft), look: result.look, shots: result.shots, triangles: compiled.triangles, ms: result.ms },
+      images: [result.png]
+    };
   }));
 
   server.registerTool('compare_to_reference', {
@@ -240,10 +310,11 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       draftId: z.string(),
       views: z.array(z.enum(REFERENCE_VIEWS)).optional().describe('Which references (default all)'),
       focus: z.array(z.string()).optional().describe('Op ids or part names to zoom onto (any built shape, also ones melted into a blend)'),
-      size: z.number().int().min(192).max(512).optional().describe('Tile size in pixels (default 256; 384 is good with focus)')
+      size: z.number().int().min(192).max(512).optional().describe('Tile size in pixels (default 256; 384 is good with focus)'),
+      shading: z.enum(['flat', 'lit']).optional().describe('lit shows the model tile in its light, to compare colours and materials with the picture (the match score is the same)')
     },
     annotations: { readOnlyHint: true }
-  }, richHandler(async ({ draftId, views, focus, size }) => {
+  }, richHandler(async ({ draftId, views, focus, size, shading }) => {
     const draft = await getDraft(draftId);
     const refs = draft.references.filter(r => !views || views.includes(r.view));
     if (!refs.length) return { json: { draft: draftRef(draft), note: 'No reference images to compare with.' } };
@@ -253,7 +324,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       loaded.push({ view: ref.view, assetId: ref.assetId, image: r.decoded });
     }
     const compiled = await compileModel(draft.doc);
-    const result = compareWithReferences(compiled, loaded, { focus: focusBox(compiled, focus), size: size || (focus?.length ? 384 : 256) });
+    const result = compareWithReferences(compiled, loaded, { focus: focusBox(compiled, focus), size: size || (focus?.length ? 384 : 256), shading });
     return { json: { draft: draftRef(draft), views: result.views }, images: [result.png] };
   }));
 
@@ -287,13 +358,14 @@ export function registerModelingTools(server, { api, notifyMutation }) {
     description: 'Save the draft as a mesh asset the user keeps: the first save creates a new asset, later saves create a new VERSION of it. Save when the model is a real step forward (a finished block-out, a finished model, a fix the user asked for) - not after every edit. The model stays editable as a draft afterwards.',
     inputSchema: {
       draftId: z.string(),
-      name: z.string().max(120).optional().describe('Asset name (default: the model name)')
+      name: z.string().max(120).optional().describe('Asset name (default: the model name)'),
+      texture_size: z.union([z.literal(512), z.literal(1024), z.literal(2048)]).optional().describe('One texture size for every material, in pixels (default: each material\'s resolution, 1024). 2048 only when the user asks for it')
     }
-  }, richHandler(async ({ draftId, name }) => {
+  }, richHandler(async ({ draftId, name, texture_size: textureSize }) => {
     const draft = await getDraft(draftId);
     const compiled = await compileModel(draft.doc);
     if (!compiled.parts.length) throw new Error('The model has no parts yet - nothing to save.');
-    const glb = writeModelGlb(compiled);
+    const glb = await writeModelGlb(compiled, { textureSize });
     const assetName = (name || draft.doc.name || 'Model').slice(0, 120);
     const modeling = { format: MODEL_FORMAT, ops: draft.doc.ops.length, parts: compiled.parts.length, triangles: compiled.triangles, draftRevision: draft.revision };
     let saved;

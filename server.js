@@ -9452,6 +9452,19 @@ app.post('/api/meshes/impostor', meshToolsUpload.single('meshFile'), async (req,
   }
 });
 
+// Beauty render for "Model with AI" (render_shot quality "beauty"): path-traced
+// shots of a draft in headless Blender. JSON, not SSE: seconds on a GPU. The
+// desktop app starts the mesh-tools service on demand, as thumbnails do.
+app.post('/api/meshes/beauty', meshToolsUpload.single('meshFile'), async (req, res) => {
+  try {
+    await ensureDesktopService('meshtools');
+    await proxyMeshToolJson('/meshes/beauty', req, res, { failureLabel: 'Beauty render' });
+  } catch (err) {
+    console.error('Beauty render proxy failed:', err);
+    if (!res.headersSent) res.status(500).json({ error: err.message || 'Beauty render failed' });
+  }
+});
+
 // Game-Ready check — read-only analysis, returns a JSON report (no mesh).
 app.post('/api/meshes/inspect', meshToolsUpload.single('meshFile'), async (req, res) => {
   try {

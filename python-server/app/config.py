@@ -47,6 +47,10 @@ CONVERT_TIMEOUT_S: int = _env_int("MESHTOOLS_CONVERT_TIMEOUT", 600)
 # low-sample Cycles-CPU render of one frame after the bpy import (~seconds).
 THUMBNAIL_TIMEOUT_S: int = _env_int("MESHTOOLS_THUMBNAIL_TIMEOUT", 180)
 
+# Beauty renders for "Model with AI" (headless Blender, Cycles): up to four
+# path-traced shots; seconds on a GPU, a minute or more on the CPU.
+BEAUTY_TIMEOUT_S: int = _env_int("MESHTOOLS_BEAUTY_TIMEOUT", 300)
+
 # High-to-low texture bake (headless Blender subprocess). The most generous of
 # the three: a Cycles selected-to-active bake casts rays from every texel of the
 # target atlas against the full-resolution source mesh, so cost scales with

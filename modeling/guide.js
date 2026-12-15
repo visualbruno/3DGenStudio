@@ -2,6 +2,7 @@
 // table in ops.js - fields, defaults and kinds cannot drift from what the
 // compiler accepts.
 import { FAMILIES, LOOK_FIELDS, OPS, PLACE_FIELDS, TYPES } from './ops.js';
+import { MATERIALS, MATERIAL_NAMES } from './materials.js';
 
 const SHARED = new Set([...Object.keys(PLACE_FIELDS), ...Object.keys(LOOK_FIELDS)]);
 
@@ -11,7 +12,7 @@ const CONVENTIONS = `CONVENTIONS
 - Any number may be an expression using params: "$WIDTH / 2 - 0.01" (+ - * / ^, min max abs sqrt sin cos tan in degrees). Name the key sizes in params so the model stays easy to edit.
 - Kinds: a profile is 2-D (u, v); a path is a 3-D polyline; a shape is 3-D. Booleans (union / cut / intersect / trim) need closed solids - every primitive and solid-making op gives one; plane and open meshes are surfaces.
 - PARTS: every shape no other op uses becomes a part of the model, named after its op id (or "name"), coloured by "color". Use separate parts for separately coloured or separately moving pieces (wheels, doors, a lid). "output": false hides a helper; true keeps a used shape visible too.
-- Every shape op also takes: at (a point, or a LIST of points = one copy at each), rotate [x, y, z] degrees, scale (number or [x, y, z]); applied scale, then rotate, then at. And: name, color ("#rrggbb"), roughness, metallic, output.
+- Every shape op also takes: at (a point, or a LIST of points = one copy at each), rotate [x, y, z] degrees, scale (number or [x, y, z]); applied scale, then rotate, then at. And: name, material (a preset such as "oak", "brick", "brushed_steel", or a material op id - see MATERIALS), color ("#rrggbb", tints the material), roughness, metallic, output.
 - Profiles take at [u, v], rotate (degrees), scale. extrude's view picks the plane: "front" = (u, v) are (x, y) as seen from the front, "left" = as seen from the object's left (u is -z), "top" = from above with the front at the bottom (u is x, v is -z).`;
 
 const WORKFLOW = `HOW TO WORK
@@ -19,7 +20,7 @@ const WORKFLOW = `HOW TO WORK
 2. Block out the big masses first with a few ops, then compare_to_reference. Fix proportions before adding detail. Its reference and model tiles carry a grid of WORLD coordinates: read positions off it (where a shoulder, an eye, a belt is) instead of guessing.
 3. Trace silhouettes: polygon (symmetric: true for symmetric objects - give the right half, u >= 0, top to bottom) then extrude with view "front" or "left". Intersect a front extrusion with a side extrusion for a shape that matches both views.
 4. Round things: lathe a profile (bottles, vases, wheels), tube along a path (pipes, handles, legs), capsule between two points (limbs), loft through cross-sections (torsos, bottles, boots), smooth a block (soft forms). Creatures, characters and cloth: see ORGANIC below - blend the body, never a pile of separate primitives.
-5. Detail last: cut holes and slots, mirror x for symmetric details, array / polar for repeats, box radius or round_corners for soft edges. For a detail pass, zoom: compare_to_reference and view_model take focus (op ids), so a face, a hand or a buckle fills the picture.
+5. Detail last: cut holes and slots, mirror x for symmetric details, array / polar for repeats, then the surface (DETAIL): bevel the edges of man-made parts, displace rough natural ones. For a detail pass, zoom: compare_to_reference and view_model take focus (op ids), so a face, a hand or a buckle fills the picture.
 6. Read every op report: errors name the field; warnings say when a cut removed nothing or a part floats. Fix them before going on.
 7. Save (save_model) when the model is a real improvement worth keeping - not after every small step.`;
 
@@ -44,13 +45,40 @@ Use straight views: a 3/4 picture in the front slot cannot be matched.
 After each pass: compare_to_reference with that focus, fix what the outlines tile shows out of place, save_model when it is better.
 Sculpt strokes: the coordinates are the two numbers the view's grid shows (front: [x, y]); draw a mouth as 3-5 points from corner to corner, a brow as 3-4 points, a fold along its length. Several strokes go in one sculpt op; sculpt the head, not the whole body (the head's own fine grid keeps details sharp).`;
 
+const LOOK = `LOOK AND LIGHT - after the shape is right
+- view_model and compare_to_reference are flat on purpose: they show shapes. To see how the model LOOKS, call render_shot: soft sun shadows, sky light, ambient occlusion in creases, shiny or matte parts, the model standing on the ground, from a camera you choose.
+- Cameras: three_quarter (the product shot), eye_level (how a person standing nearby sees it - proportions read true), low_hero (from the ground up: big and imposing), high, front / back / left / right, three_quarter_back - or {"position": [x, y, z], "target": [x, y, z], "fov": 35}. Ask for 2-4 cameras in one call.
+- quality "beauty" path-traces the same shots in Blender: light bounces between parts, glass refracts, glowing parts light what is around them, shadows are exact. It takes seconds (a minute without a GPU) and needs the Mesh Tools service: use it for the finished model or when the user asks for a final render (size 768-1024, samples 128-256), and judge your work with the fast default.
+- mode "clay" renders every part in one matte grey: it shows the forms alone (dents, lumps, seams between parts, proportions) without the colours distracting.
+- The look is saved in the model: the user's 3-D viewer shows the model in it (its sky, sun and ground), so choose one that presents the object well.
+- Light it like the reference: a look op picks the sky preset (studio, day, golden_hour, overcast, night) and moves the sun. Low sun from the side (sun_elevation 10-25, sun_azimuth +-60..100) shows surface relief; overcast shows colours evenly.
+- Judge each shot: does the silhouette read; do the parts separate (colour, material, a gap or a shadow line); does it stand on the ground (a contact shadow, nothing floating or sinking); does every part look like what it is made of (MATERIALS: a material preset per part - metal shines, wood shows grain, stone is rough), at the right texture scale; is anything faceted that should be round (more segments); do edges catch the light (DETAIL: bevel) or look razor-cut.`;
+
+const MATERIALS_TEXT = `MATERIALS - what each part is made of
+- Every part is textured in the saved model (colour, roughness, metalness and relief that tile at a real size), so give every part a material: "material": "oak" on the shape. Without one a part is plain: one flat colour.
+- The presets are described under the material op (preset). One texture repeat covers: ${MATERIAL_NAMES.filter(n => MATERIALS[n].pattern !== 'plain').map(n => `${n} ${MATERIALS[n].scale} m`).join(', ')}.
+- color on a part tints its material (a dark "#4a2e1a" oak = walnut); roughness / metallic on a part override the material's.
+- A material op changes a preset once for several parts: {"id": "hull_paint", "op": "material", "preset": "painted_metal", "color": "#2f4f3a", "wear": 0.4}, then "material": "hull_paint" on each part. scale = metres per repeat (bigger bricks, wider boards, coarser grain); rotate 90 turns grain and boards to run up; wear = chips, rust, stains, grime; bump = relief strength; glowing parts light up (emissive).
+- Textures follow the WORLD axes (a box projection: each face takes the side it faces), so a long wall gets a long row of bricks and nothing is stretched. Curved parts change side where their surface turns past 45 degrees; low-contrast materials (plastic, skin, fabric, plaster) hide those seams best on round organic parts.
+- render_shot shows the textures, and so do view_model and compare_to_reference with shading "lit" (flat shading shows shapes and plain colours). Check the scale against the model: bricks the size of a hand or boards as wide as a door are wrong - set scale.
+- Texture size: 1024 px per material by default; resolution 2048 on a material op, or save_model texture_size 2048, only when the user asks for more detail. Drafts use 512 px.`;
+
+const DETAIL = `DETAIL - edges and surfaces, after the shapes are right
+- Real objects have no razor-sharp edges: a thin bevel catches a highlight along every edge, and in a render that is what makes a part look solid and made. Give man-made parts a bevel: box, cylinder, cone and extrude take bevel (metres) and bevel_segments (1 = a flat chamfer for wood, stone, machined metal; 3-4 = rounded for plastic, cast metal, ceramic, worn edges). Sizes: about 1-3% of the part, 0.002-0.01 m on furniture and props, 0.02-0.05 m on a building block. cylinder and cone also take bevel_ends (both, top, bottom); extrude takes bevel_sides (both, front, back).
+- A bevel has to fit: a bevel bigger than half the thinnest part (or a short edge of a profile) is an error that says so. Twisted or tapered extrusions cannot be bevelled.
+- round_edges rounds EVERY outer edge of any solid - booleans, cuts, unions - by radius (concave: true also fills the inner corners). It is slow (seconds, up to 6000 input triangles) and removes anything thinner than 2 x radius: bevel the inputs when you can, use round_edges on the final combined part.
+- displace roughens a surface along its normals: rock (ridges and cracks) for boulders, cliffs, broken stone; noise for lumpy clay, dough, terrain; cells for hammered metal, scales, cobbles; streaks along an axis for bark, wood, fibres. amount = the most it moves in metres, size = the bump size. Keep amount about 5-20% of size (a boulder: size 0.2, amount 0.03; hammered copper: size 0.03, amount 0.001). within + fade limit it to a helper shape (a chipped corner, a worn base).
+- displace adds geometry (detail defaults to size / 6): keep it to the parts that need it. smooth subdivides and rounds a whole blocky form; displace is for the texture of its surface.
+- Fine relief (wood grain, brick mortar, pores) comes from the MATERIAL's textures, not from geometry: displace is for bumps bigger than a few millimetres that change the silhouette.
+- Check with render_shot (low sun from the side shows relief best).`;
+
 const EXAMPLE = `EXAMPLE (a stool)
 {"params": {"H": 0.45, "R": 0.17},
  "ops": [
-  {"id": "seat", "op": "cylinder", "radius": "$R", "height": 0.04, "at": [0, "$H - 0.02", 0], "color": "#9a6b3f"},
+  {"id": "seat", "op": "cylinder", "radius": "$R", "height": 0.04, "at": [0, "$H - 0.02", 0], "bevel": 0.006, "bevel_segments": 3, "material": "oak"},
   {"id": "leg", "op": "capsule", "radius": 0.016, "from": [0.12, 0.02, 0], "to": [0.1, "$H - 0.04", 0]},
-  {"id": "legs", "op": "polar", "of": "leg", "count": 3, "color": "#6b4a2b"},
-  {"id": "ring", "op": "torus", "radius": 0.105, "tube": 0.008, "at": [0, 0.16, 0], "color": "#6b4a2b"}
+  {"id": "legs", "op": "polar", "of": "leg", "count": 3, "material": "oak", "color": "#6b4a2b"},
+  {"id": "ring", "op": "torus", "radius": 0.105, "tube": 0.008, "at": [0, 0.16, 0], "material": "brushed_steel"}
  ]}`;
 
 function fieldDoc(name, f) {
@@ -73,15 +101,18 @@ export function modelingGuide(topic = 'all') {
   const wanted = String(topic || 'all').toLowerCase();
   if (wanted === 'all' || wanted === 'conventions') sections.push(CONVENTIONS);
   for (const family of FAMILIES) {
-    if (wanted !== 'all' && wanted !== family.id) continue;
+    if (wanted !== 'all' && wanted !== family.id && !(family.id === 'material' && wanted === 'materials')) continue;
     const ops = Object.values(OPS).filter(o => o.family === family.id);
     sections.push(`${family.title.toUpperCase()} - ${family.blurb}\n${ops.map(opDoc).join('\n')}`);
   }
   if (wanted === 'all' || wanted === 'organic') sections.push(ORGANIC);
   if (wanted === 'all' || wanted === 'character') sections.push(CHARACTER);
+  if (wanted === 'all' || wanted === 'look') sections.push(LOOK);
+  if (wanted === 'all' || wanted === 'material' || wanted === 'materials') sections.push(MATERIALS_TEXT);
+  if (wanted === 'all' || wanted === 'detail' || wanted === 'deform') sections.push(DETAIL);
   if (wanted === 'all' || wanted === 'workflow') sections.push(WORKFLOW);
   if (wanted === 'all' || wanted === 'example') sections.push(EXAMPLE);
-  if (!sections.length) return `Unknown topic "${topic}". Topics: all, conventions, ${FAMILIES.map(f => f.id).join(', ')}, workflow, example.`;
+  if (!sections.length) return `Unknown topic "${topic}". Topics: ${[...new Set(['all', 'conventions', ...FAMILIES.map(f => f.id), 'detail', 'organic', 'character', 'look', 'workflow', 'example'])].join(', ')}.`;
   return sections.join('\n\n');
 }
 

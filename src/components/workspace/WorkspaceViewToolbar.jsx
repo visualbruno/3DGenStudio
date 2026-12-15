@@ -12,7 +12,7 @@ const TEXTURE_MODES = [
   { id: 'unlit', label: 'Unlit', title: 'Unlit — the base colour (albedo) only, no lighting' }
 ]
 
-export default function WorkspaceViewToolbar({ settings, onChange, rigged = false }) {
+export default function WorkspaceViewToolbar({ settings, onChange, rigged = false, hasLook = false }) {
   const set = (patch) => onChange({ ...settings, ...patch })
   const textured = settings.shading === 'textured'
 
@@ -63,6 +63,24 @@ export default function WorkspaceViewToolbar({ settings, onChange, rigged = fals
           <span className="workspace-viewbar__sr">{mode.label}</span>
         </button>
       ))}
+
+      {hasLook && (
+        <>
+          <span className="workspace-viewbar__divider" aria-hidden="true" />
+          <button
+            type="button"
+            className={`workspace-viewbar__btn ${settings.light !== 'studio' ? 'workspace-viewbar__btn--active' : ''}`}
+            onClick={() => set({ light: settings.light === 'studio' ? 'model' : 'studio' })}
+            aria-pressed={settings.light !== 'studio'}
+            title={settings.light === 'studio'
+              ? 'Studio light - click to show the model in its own light (its sky, sun and ground)'
+              : 'Model light: its own sky, sun and ground, as the AI rendered it - click for the studio light'}
+          >
+            <span className="material-symbols-outlined">{settings.light === 'studio' ? 'light_mode' : 'wb_twilight'}</span>
+            <span className="workspace-viewbar__sr">{settings.light === 'studio' ? 'Studio light' : 'Model light'}</span>
+          </button>
+        </>
+      )}
 
       {rigged && (
         <>

@@ -14,6 +14,8 @@ export { MODEL_FORMAT, REFERENCE_VIEWS, applyEdits, emptyModel, normalizeModel, 
 export { compileModel } from './compile.js';
 export { writeModelGlb, readModelDoc } from './glb.js';
 export { renderModel } from './view.js';
+export { beautySetup, CAMERA_NAMES, CAMERAS, SKIES, SKY_NAMES, renderShots, resolveLook } from './render.js';
+export { MATERIALS, MATERIAL_NAMES, TEXTURE_SIZES } from './materials.js';
 export { compareWithReferences, decodeImage } from './reference.js';
 export { modelingGuide, vocabularyLine } from './guide.js';
 export { OPS, OP_NAMES, FAMILIES } from './ops.js';
@@ -54,7 +56,7 @@ export function summarizeCompile(compiled) {
   return {
     name: compiled.doc.name,
     ops: compiled.doc.ops.length,
-    parts: compiled.parts.map(p => ({ id: p.id, name: p.name, triangles: p.triangles, size: p.size, center: p.bounds ? p.bounds.min.map((v, i) => Math.round(((v + p.bounds.max[i]) / 2) * 1e4) / 1e4) : null })),
+    parts: compiled.parts.map(p => ({ id: p.id, name: p.name, material: p.materialName, triangles: p.triangles, size: p.size, center: p.bounds ? p.bounds.min.map((v, i) => Math.round(((v + p.bounds.max[i]) / 2) * 1e4) / 1e4) : null })),
     triangles: compiled.triangles,
     size: compiled.size,
     bounds: compiled.bounds,

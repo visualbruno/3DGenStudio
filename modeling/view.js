@@ -7,16 +7,22 @@
 // Right references, and proportions read the same in every tile.
 import { renderTile, composeGrid, drawText, PALETTE } from '../animation/render.js';
 import { VIEW_BASES } from './geom.js';
+import { labelTile, prepareLit, renderLitView } from './render.js';
 
 const DIM = [0.42, 0.44, 0.48];
 const HELPER = [0.95, 0.3, 0.85];
+
+/** The colour a part is drawn in: its own, a palette colour (parts mode) or dimmed. */
+function partColour(part, index, mode, highlight) {
+  if (highlight && highlight.length && !highlight.includes(part.id) && !highlight.includes(part.source)) return DIM;
+  return mode === 'parts' ? PALETTE[index % PALETTE.length] : part.color;
+}
 
 /** All drawable triangles: one entry per primitive with a colour. */
 function gatherDraw(compiled, { mode = 'color', highlight = null, extras = [] } = {}) {
   const items = [];
   compiled.parts.forEach((part, index) => {
-    let colour = mode === 'parts' ? PALETTE[index % PALETTE.length] : part.color;
-    if (highlight && highlight.length && !highlight.includes(part.id) && !highlight.includes(part.source)) colour = DIM;
+    const colour = partColour(part, index, mode, highlight);
     for (const prim of part.primitives) items.push({ prim, colour, part });
   });
   for (const extra of extras) for (const prim of extra.primitives) items.push({ prim, colour: HELPER, part: null, helper: extra.id });
@@ -181,16 +187,41 @@ export function drawGrid(tile, basis, frame, { labels = true } = {}) {
   return { horizontal: h.name, vertical: v.name, step, text };
 }
 
+// Part names on a lit tile (the flat renderer draws its own).
+function drawPartLabels(tile, labelList, basis, frame) {
+  const S = tile.width;
+  const scale = S / (2 * frame.half);
+  for (const item of labelList) {
+    const x = S / 2 + (item.p[0] * basis.right[0] + item.p[1] * basis.right[1] + item.p[2] * basis.right[2] - frame.cx) * scale;
+    const y = S / 2 - (item.p[0] * basis.up[0] + item.p[1] * basis.up[1] + item.p[2] * basis.up[2] - frame.cy) * scale;
+    const w = item.text.length * 8 - 2;
+    const x0 = Math.round(x - w / 2), y0 = Math.round(y - 5);
+    for (let yy = y0 - 2; yy < y0 + 12; yy += 1) {
+      for (let xx = x0 - 2; xx < x0 + w + 2; xx += 1) {
+        if (xx < 0 || yy < 0 || xx >= S || yy >= S) continue;
+        const o = (yy * S + xx) * 4;
+        tile.img[o] = 12; tile.img[o + 1] = 12; tile.img[o + 2] = 16;
+      }
+    }
+    drawText(tile.img, S, S, item.text, x0, y0, 2, item.colour);
+  }
+}
+
 /**
  * Render the model in several views as one PNG grid.
  * mode 'color' = the parts' own colours; 'parts' = a distinct colour each,
  * with the part names printed on them. focus = a world box to zoom onto;
  * grid = world-coordinate lines with labels on the straight views.
+ * shading 'flat' (default: reads shapes) or 'lit' (render.js: sun, shadows,
+ * the model's look; helper shapes are not drawn).
  */
-export function renderModel(compiled, { views = ['front', 'left', 'top', 'three_quarter'], size = 320, mode = 'color', labels = null, highlight = null, extras = [], focus = null, grid = false } = {}) {
+export function renderModel(compiled, { views = ['front', 'left', 'top', 'three_quarter'], size = 320, mode = 'color', labels = null, highlight = null, extras = [], focus = null, grid = false, shading = 'flat' } = {}) {
   const items = gatherDraw(compiled, { mode, highlight, extras });
   if (!items.length) return null;
   const merged = mergeItems(items);
+  const lit = shading === 'lit'
+    ? prepareLit(compiled, { colours: (part, index) => (mode === 'parts' || highlight?.length ? partColour(part, index, mode, highlight) : null) })
+    : null;
   const showLabels = labels ?? (mode === 'parts' && compiled.parts.length <= 24);
   const labelList = showLabels
     ? compiled.parts.map((part, index) => {
@@ -201,8 +232,16 @@ export function renderModel(compiled, { views = ['front', 'left', 'top', 'three_
   const tiles = views.filter(v => VIEW_BASES[v]).map((view) => {
     const basis = VIEW_BASES[view];
     let frame = focus ? focusFrame(basis, focus) : null;
-    if (!frame && grid) frame = frameFor(basis, merged.positions);
-    const tile = renderView(merged, view, { size, labels: labelList, frame, title: focus ? `${view.replace(/_/g, ' ')} zoom ${fmt(frame.half * 2)} m` : null });
+    if (!frame && (grid || lit)) frame = frameFor(basis, merged.positions);
+    const title = focus ? `${view.replace(/_/g, ' ')} zoom ${fmt(frame.half * 2)} m` : null;
+    let tile;
+    if (lit) {
+      tile = renderLitView(lit, view, frame, size);
+      if (labelList) drawPartLabels(tile, labelList, basis, frame);
+      labelTile(tile, title ?? `${view.replace(/_/g, ' ')} ${fmt(frame.width)} x ${fmt(frame.height)} m`);
+    } else {
+      tile = renderView(merged, view, { size, labels: labelList, frame, title });
+    }
     if (grid) drawGrid(tile, basis, frame);
     return tile;
   });

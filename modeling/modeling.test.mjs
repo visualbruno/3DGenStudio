@@ -4,7 +4,7 @@ import { renderTile } from '../animation/render.js';
 import { parseGlb } from '../meshPivot.js';
 import { VIEW_BASES } from './geom.js';
 import {
-  applyEdits, compareWithReferences, compileModel, emptyModel, evaluateExpression, focusBox, modelChecks, modelingGuide,
+  applyEdits, compareWithReferences, compileModel, decodeImage, emptyModel, evaluateExpression, focusBox, modelChecks, modelingGuide,
   OPS, readModelDoc, renderModel, summarizeCompile, validateOp, writeModelGlb
 } from './index.js';
 import { frameFor, gatherDraw, mergeItems } from './view.js';
@@ -13,6 +13,11 @@ import {
   sdfSphere, sdfTorusZ, sdfTransform, sdfTube, sdfUnion, traceRay
 } from './sdf.js';
 import { withKernel } from './kernel.js';
+import { beautySetup, CAMERA_NAMES, renderShots, resolveLook, shotCamera, SKY_NAMES } from './render.js';
+import { MATERIAL_NAMES, materialFromSettings, partMaterial } from './materials.js';
+import { generateTextures, materialTextures, PATTERN_NAMES } from './textures.js';
+import { BOX_FRAMES, boxAxis, projectPrimitive } from './uv.js';
+import { decodePng } from '../vfx/png.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -147,11 +152,18 @@ await test('glb round trip keeps the doc and one node per part', async () => {
     { id: 'leg', op: 'cylinder', radius: 0.02, height: 0.45, at: [[0.17, 0.225, 0.17], [-0.17, 0.225, 0.17]], color: '#333333', metallic: 1 },
     { id: 'cloth', op: 'plane', size: [0.4, 0.4], at: [0, 0.48, 0] }
   ], { H: 0.45 });
-  const glb = writeModelGlb(c);
+  const glb = await writeModelGlb(c);
   const { json, bin } = parseGlb(glb);
   assert.deepEqual(json.nodes.map(n => n.name), ['seat', 'leg', 'cloth']);
   assert.equal(json.materials.find(m => m.name === 'cloth_2s').doubleSided, true);
-  assert.equal(json.materials.find(m => m.name === 'leg').pbrMetallicRoughness.metallicFactor, 1);
+  // Plain parts are textured too: a one-colour ORM image carries the metalness.
+  const leg = json.materials.find(m => m.name === 'leg');
+  const ormImage = json.images[json.textures[leg.pbrMetallicRoughness.metallicRoughnessTexture.index].source];
+  const view = json.bufferViews[ormImage.bufferView];
+  assert.equal(ormImage.mimeType, 'image/png');
+  const orm = decodePng(bin.subarray(view.byteOffset, view.byteOffset + view.byteLength));
+  assert.equal(orm.rgba[2], 255, 'metallic 1 in the blue channel');
+  assert.ok(json.meshes.every(m => m.primitives.every(p => p.attributes.TEXCOORD_0 !== undefined && p.attributes.TANGENT !== undefined)));
   assert.ok(bin.length >= json.buffers[0].byteLength);
   const doc = readModelDoc(glb);
   assert.equal(doc.params.H, 0.45);
@@ -159,7 +171,7 @@ await test('glb round trip keeps the doc and one node per part', async () => {
   assert.equal(readModelDoc(Buffer.from('nope')), null);
   // An empty model still writes a valid file.
   const empty = await compileModel(emptyModel());
-  assert.equal(parseGlb(writeModelGlb(empty)).json.nodes.length, 0);
+  assert.equal(parseGlb(await writeModelGlb(empty)).json.nodes.length, 0);
 });
 
 await test('crease normals: box corners split, sphere stays smooth', async () => {
@@ -521,6 +533,404 @@ await test('guide documents the character family and the staged recipe', () => {
   assert.ok(/character/.test(modelingGuide('nope')));
   const alias = applyEdits(emptyModel(), { ops: [{ id: 'h', op: 'fingers' }] }).rejected[0].problems[0];
   assert.match(alias, /use "hand"/);
+});
+
+const STAGE = [
+  { id: 'seat', op: 'cylinder', radius: 0.17, height: 0.04, at: [0, 0.43, 0], color: '#9a6b3f' },
+  { id: 'leg', op: 'capsule', radius: 0.016, from: [0.12, 0.02, 0], to: [0.1, 0.41, 0] },
+  { id: 'legs', op: 'polar', of: 'leg', count: 3, color: '#6b4a2b' },
+  { id: 'ball', op: 'sphere', radius: 0.06, at: [0, 0.51, 0], color: '#d8b04a', metallic: 1, roughness: 0.25 }
+];
+const pixel = (png, x, y) => {
+  const img = decodePng(Buffer.from(png));
+  const o = (y * img.width + x) * 4;
+  return [img.rgba[o], img.rgba[o + 1], img.rgba[o + 2]];
+};
+const luma = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+await test('the look op builds no part, and the last one counts', async () => {
+  const c = await build([...STAGE, { id: 'warm', op: 'look', sky: 'day' }, { id: 'lighting', op: 'look', sky: 'golden_hour', sun_elevation: 20 }]);
+  assert.equal(c.parts.length, 3);
+  assert.equal(c.look.sky, 'golden_hour');
+  assert.equal(c.look.sun_elevation, 20);
+  const early = c.ops.find(o => o.id === 'warm');
+  assert.ok(early.ok && early.used === false && /ignored/.test(early.warnings[0]));
+  assert.equal(c.ops.find(o => o.id === 'lighting').used, true);
+  assert.match(applyEdits(emptyModel(), { ops: [{ id: 'l', op: 'look', sky: 'noon' }] }).rejected[0].problems[0], /sky must be one of/);
+  const none = await build(STAGE);
+  assert.equal(none.look, null);
+});
+
+await test('looks resolve presets and overrides (sun direction from azimuth / elevation)', () => {
+  for (const name of SKY_NAMES) assert.equal(resolveLook({ sky: name }).sky, name);
+  assert.equal(resolveLook(null).sky, 'studio');
+  const front = resolveLook({ sky: 'day', sun_azimuth: 0, sun_elevation: 0 });
+  assert.ok(near(front.sunDir[2], 1) && near(front.sunDir[1], 0));
+  const left = resolveLook({ sun_azimuth: 90, sun_elevation: 90 });
+  assert.ok(near(left.sunDir[1], 1));
+  const side = resolveLook({ sun_azimuth: 90, sun_elevation: 0, exposure: 1, ground: false, background: '#ff0000' });
+  assert.ok(near(side.sunDir[0], 1) && side.exposure === 1 && side.ground === false && near(side.bgTop[0], 1) && side.bgTop[1] === 0);
+});
+
+await test('named cameras frame the whole box; custom cameras are checked', () => {
+  const box = { min: [-0.3, 0, -0.2], max: [0.3, 1.8, 0.2] };
+  for (const name of CAMERA_NAMES) {
+    const { camera } = shotCamera(name, box);
+    for (let c = 0; c < 8; c += 1) {
+      const p = [c & 1 ? box.max[0] : box.min[0], c & 2 ? box.max[1] : box.min[1], c & 4 ? box.max[2] : box.min[2]];
+      const [x, y, z] = camera.view(p);
+      assert.ok(z > 0 && Math.abs(x) <= 0.9 && Math.abs(y) <= 0.9, `${name} frames corner ${c}`);
+    }
+  }
+  assert.ok(near(shotCamera('eye_level', box).camera.position[1], 1.6), 'a person-sized model: eyes at 1.6 m');
+  const small = { min: [-0.05, 0, -0.05], max: [0.05, 0.1, 0.05] };
+  assert.ok(shotCamera('eye_level', small).camera.position[1] < 0.5, 'a small object: seen from just above');
+  assert.ok(shotCamera('low_hero', box).camera.position[1] < 0.2);
+  const custom = shotCamera({ position: [2, 1, 2], fov: 50 }, box);
+  assert.deepEqual(custom.camera.target, [0, 0.9, 0]);
+  assert.equal(custom.camera.fov, 50);
+  assert.throws(() => shotCamera('aerial', box), /unknown shot/);
+  assert.throws(() => shotCamera({ position: [0, 0.9, 0] }, box), /same point/);
+});
+
+await test('render_shot: deterministic, sized, with a ground shadow and lit metal', async () => {
+  const c = await build(STAGE);
+  const a = renderShots(c, { cameras: ['high'], size: 256 });
+  const b = renderShots(c, { cameras: ['high'], size: 256 });
+  assert.deepEqual(Buffer.from(a.png), Buffer.from(b.png), 'same model, same image');
+  assert.equal(a.width, 256);
+  assert.equal(a.shots[0].camera, 'high');
+  // The ground straight under the seat (shadowed: the sun is high) is darker
+  // than the open ground in the far corner.
+  const { camera } = shotCamera('high', { min: c.bounds.min, max: c.bounds.max });
+  const toPx = (p) => { const [x, y] = camera.view(p); return [Math.round((x * 0.5 + 0.5) * 256), Math.round((0.5 - y * 0.5) * 256)]; };
+  const sun = resolveLook(null).sunDir;
+  const under = [-sun[0] / sun[1] * 0.43, 0, -sun[2] / sun[1] * 0.43];
+  const shade = pixel(a.png, ...toPx(under));
+  const open = pixel(a.png, ...toPx([0.45, 0, -0.45]));
+  assert.ok(luma(shade) < luma(open) * 0.8, `shadow ${luma(shade)} vs open ground ${luma(open)}`);
+  // Two shots side by side; clay and another sky render too.
+  const two = renderShots(c, { cameras: ['three_quarter', { position: [1, 1, 1] }], size: 128, mode: 'clay', look: { sky: 'night' } });
+  assert.equal(two.width, 128 * 2 + 2);
+  assert.equal(two.look, 'night');
+  assert.equal(renderShots(await build([]), {}), null);
+});
+
+await test('lit views and lit comparisons line up with the flat ones', async () => {
+  const c = await build(STAGE);
+  const flat = renderModel(c, { views: ['front', 'top'], size: 200, grid: true });
+  const lit = renderModel(c, { views: ['front', 'top'], size: 200, grid: true, shading: 'lit', mode: 'parts' });
+  assert.equal(lit.width, flat.width);
+  assert.notDeepEqual(Buffer.from(lit.png), Buffer.from(flat.png));
+  // The seat's left edge sits at the same pixel in a flat and a lit front tile
+  // (frame: x -0.17..0.17, y 0..0.57 -> the seat row is ~53 of 200, its edge ~45).
+  const edge = (png) => {
+    const img = decodePng(Buffer.from(png));
+    const row = 53, at = x => (row * img.width + x) * 4;
+    const bg = img.rgba.slice(at(2), at(2) + 3);
+    for (let x = 2; x < 100; x += 1) {
+      const o = at(x);
+      if (Math.abs(img.rgba[o] - bg[0]) + Math.abs(img.rgba[o + 1] - bg[1]) + Math.abs(img.rgba[o + 2] - bg[2]) > 30) return x;
+    }
+    return -1;
+  };
+  const flatFront = renderModel(c, { views: ['front'], size: 200 }).png;
+  const litFront = renderModel(c, { views: ['front'], size: 200, shading: 'lit' }).png;
+  assert.ok(edge(flatFront) > 30 && Math.abs(edge(litFront) - edge(flatFront)) <= 2, `edges ${edge(litFront)} / ${edge(flatFront)}`);
+  const ref = { view: 'front', assetId: 1, image: (() => {
+    const W = 120, img = new Uint8ClampedArray(W * W * 4).fill(255);
+    for (let y = 20; y < 110; y += 1) for (let x = 30; x < 90; x += 1) { const o = (y * W + x) * 4; img[o] = 120; img[o + 1] = 80; img[o + 2] = 40; }
+    return { width: W, height: W, rgba: img };
+  })() };
+  const fc = compareWithReferences(c, [ref], { size: 192 });
+  const lc = compareWithReferences(c, [ref], { size: 192, shading: 'lit' });
+  assert.equal(lc.views[0].match, fc.views[0].match, 'the score does not depend on shading');
+  assert.notDeepEqual(Buffer.from(lc.png), Buffer.from(fc.png));
+});
+
+await test('guide documents the look family', () => {
+  const g = modelingGuide('look');
+  assert.ok(/- look -> look/.test(g) && /LOOK AND LIGHT/.test(g) && /render_shot/.test(g));
+  for (const name of SKY_NAMES) assert.ok(g.includes(name), name);
+});
+
+await test('materials: presets, material ops, tints and clear errors', async () => {
+  const c = await build([
+    { id: 'walnut', op: 'material', preset: 'oak', color: '#4a2e1a', scale: 0.4 },
+    { id: 'spare', op: 'material', preset: 'brick' },
+    { id: 'top', op: 'box', size: [1, 0.05, 0.6], at: [0, 0.75, 0], material: 'walnut' },
+    { id: 'frame', op: 'box', size: [0.9, 0.7, 0.5], at: [0, 0.35, 0], material: 'brushed_steel', roughness: 0.6 },
+    { id: 'pot', op: 'cylinder', radius: 0.1, height: 0.2, at: [0.3, 0.875, 0], material: 'ceramic', color: '#2050a0' },
+    { id: 'tag', op: 'box', size: [0.05, 0.05, 0.01], at: [0, 0.8, 0.3], color: '#ff0000' }
+  ]);
+  const part = id => c.parts.find(p => p.id === id);
+  assert.equal(part('top').material.preset, 'oak');
+  assert.equal(part('top').material.scale, 0.4);
+  assert.ok(near(part('top').color[0], 0x4a / 255), 'the flat colour is the material colour');
+  assert.ok(part('top').material.accent[0] < part('top').color[0], 'the grain follows the darker colour');
+  assert.equal(part('frame').metallic, 1);
+  assert.equal(part('frame').roughness, 0.6, 'a part roughness overrides the preset');
+  assert.ok(near(part('pot').color[2], 0xa0 / 255), 'a part colour tints its preset');
+  assert.equal(part('tag').material.preset, 'plain');
+  assert.equal(part('tag').materialName, 'plain');
+  assert.match(opReport(c, 'spare').warnings[0], /no part uses it/);
+  assert.equal(summarizeCompile(c).parts.find(p => p.id === 'top').material, 'walnut');
+  const bad = await build([{ id: 'b', op: 'box', size: [1, 1, 1], material: 'wodo' }, { id: 'c', op: 'box', size: [1, 1, 1], material: 'b' }]);
+  assert.match(opReport(bad, 'b').error, /"wodo" is neither a preset \(plain, painted_metal/);
+  assert.match(opReport(bad, 'c').error, /"b" is a box op, not a material op/);
+  assert.equal(OPS.material.fields.preset.values.length, MATERIAL_NAMES.length);
+  assert.ok(MATERIAL_NAMES.every(n => PATTERN_NAMES.includes(materialFromSettings(n, { preset: n }).pattern)));
+});
+
+await test('box projection: right-handed frames, world-scale UVs, split seams', async () => {
+  const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  BOX_FRAMES.forEach(([t, b], i) => {
+    const n = [t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]];
+    assert.deepEqual(n.map(x => x + 0), axes[i], `side ${i}: tangent x bitangent = its normal (nothing mirrored)`);
+    assert.equal(boxAxis(...axes[i]), i);
+  });
+  const c = await build([{ id: 'b', op: 'box', size: [2, 1, 1], at: [0, 0.5, 0] }]);
+  const prim = projectPrimitive(c.parts[0].primitives[0], 0.5);
+  assert.equal(prim.positions.length / 3, 24, 'a box: 4 corners per side');
+  for (let i = 0; i < prim.positions.length / 3; i += 1) {
+    const [x, y, z] = prim.positions.slice(i * 3, i * 3 + 3);
+    const [nx, ny, nz] = prim.normals.slice(i * 3, i * 3 + 3);
+    if (nz > 0.9) {
+      assert.ok(near(prim.uvs[i * 2], x / 0.5) && near(prim.uvs[i * 2 + 1], -y / 0.5), 'front: u = x, v = -y in repeats');
+      assert.ok(near(z, 0.5));
+    }
+    if (ny > 0.9) assert.ok(near(prim.uvs[i * 2 + 1], z / 0.5), 'top: image up = -z (the back)');
+    if (nx > 0.9) assert.ok(near(prim.uvs[i * 2], -z / 0.5), 'right side: u runs toward the back');
+  }
+});
+
+await test('textures tile, keep their look across sizes, and relief points the right way', () => {
+  const brick = partMaterial(materialFromSettings('brick', { preset: 'brick' }));
+  const n = 512;
+  const t = generateTextures(brick, n);
+  // Seamless: the step across the wrap edge is like any step inside.
+  let wrapStep = 0, innerStep = 0;
+  for (let y = 0; y < n; y += 1) {
+    for (let ch = 0; ch < 3; ch += 1) {
+      wrapStep += Math.abs(t.albedo[(y * n + n - 1) * 3 + ch] - t.albedo[(y * n) * 3 + ch]);
+      innerStep += Math.abs(t.albedo[(y * n + 100) * 3 + ch] - t.albedo[(y * n + 101) * 3 + ch]);
+    }
+  }
+  assert.ok(wrapStep < innerStep * 2.5, `wrap ${wrapStep} vs inside ${innerStep}`);
+  // The same picture at 1024 (averaged down) as at 512.
+  const big = generateTextures(brick, 1024);
+  let diff = 0;
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const a = (((2 * y) * 1024 + 2 * x) * 3), b = (((2 * y + 1) * 1024 + 2 * x + 1) * 3);
+      diff += Math.abs((big.albedo[a] + big.albedo[b]) / 2 - t.albedo[(y * n + x) * 3]);
+    }
+  }
+  assert.ok(diff / (n * n) < 12, `mean difference ${diff / (n * n)}`);
+  // Normal map (+X = +u, +Y = image up): at a brick's left end the face rises
+  // to the right, so its normal leans left; at its top edge it leans up.
+  const px = (x, y) => t.normal.slice((y * n + x) * 3, (y * n + x) * 3 + 3);
+  const row = Math.round(n / 24);
+  assert.ok(px(Math.round(n * 0.0075), row)[0] < 110, 'leans toward -u at the left end');
+  assert.ok(px(Math.round(n * 0.9925), row)[0] > 146, 'leans toward +u at the right end');
+  assert.ok(px(Math.round(n / 8), Math.round(n * 0.0075))[1] > 146, 'leans up at the top edge');
+  // Plain: one colour, flat normals; deterministic and cached.
+  const plain = generateTextures(partMaterial(null, { color: [1, 0, 0] }), 64);
+  assert.ok(plain.uniform && plain.albedo[0] === 255 && plain.normal[2] === 255);
+  assert.equal(materialTextures(brick, 64), materialTextures(brick, 64));
+  assert.deepEqual(generateTextures(brick, 64).albedo, generateTextures(brick, 64).albedo);
+});
+
+await test('textured GLB: shared images, glass and glow extensions, size options', async () => {
+  const c = await build([
+    { id: 'wall', op: 'box', size: [2, 1, 0.2], at: [0, 0.5, 0], material: 'brick' },
+    { id: 'wall2', op: 'box', size: [2, 1, 0.2], at: [0, 0.5, 1], material: 'brick' },
+    { id: 'pane', op: 'box', size: [0.5, 0.5, 0.01], at: [0, 1.3, 0], material: 'glass' },
+    { id: 'lamp', op: 'sphere', radius: 0.1, at: [0, 1.7, 0], material: 'glowing', color: '#ff8800' }
+  ]);
+  const glb = await writeModelGlb(c, { textureSize: 512 });
+  const { json, bin } = parseGlb(glb);
+  const mat = name => json.materials.find(m => m.name === name);
+  assert.equal(json.meshes[0].primitives[0].material, json.meshes[1].primitives[0].material, 'one brick material for both walls');
+  assert.ok(mat('glass').extensions.KHR_materials_transmission && mat('glass').extensions.KHR_materials_ior);
+  assert.ok(mat('glowing').emissiveFactor[0] > 0.9 && mat('glowing').emissiveFactor[2] < 0.01, 'glows in the part colour');
+  assert.deepEqual(new Set(json.extensionsUsed), new Set(['KHR_materials_transmission', 'KHR_materials_ior']));
+  const brickColor = json.images[json.textures[mat('brick').pbrMetallicRoughness.baseColorTexture.index].source];
+  assert.equal(brickColor.mimeType, 'image/jpeg');
+  const view = json.bufferViews[brickColor.bufferView];
+  const decoded = decodeImage(bin.subarray(view.byteOffset, view.byteOffset + view.byteLength));
+  assert.equal(decoded.width, 512);
+  assert.equal(json.samplers[0].wrapS, 10497);
+  assert.equal(mat('brick').extras.genstudio.material, 'brick');
+  const draft = parseGlb(await writeModelGlb(c, { maxTextureSize: 256 })).json;
+  assert.ok(draft.images.length === json.images.length);
+});
+
+await test('render_shot shows the textures: a brick wall has mortar lines', async () => {
+  const wall = await build([{ id: 'w', op: 'box', size: [1.2, 0.9, 0.1], at: [0, 0.45, 0], material: 'brick' }]);
+  const plain = await build([{ id: 'w', op: 'box', size: [1.2, 0.9, 0.1], at: [0, 0.45, 0], color: '#9a4a33' }]);
+  const spread = (c) => {
+    const r = renderShots(c, { cameras: [{ position: [0, 0.45, 2], target: [0, 0.45, 0], fov: 20 }], size: 128, labels: false });
+    const img = decodePng(Buffer.from(r.png));
+    const values = [];
+    for (let y = 40; y < 88; y += 1) for (let x = 40; x < 88; x += 1) values.push(luma(img.rgba.slice((y * 128 + x) * 4, (y * 128 + x) * 4 + 3)));
+    const mean = values.reduce((a, b) => a + b, 0) / values.length;
+    return Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length);
+  };
+  assert.ok(spread(wall) > spread(plain) * 3 + 2, `textured ${spread(wall)} vs plain ${spread(plain)}`);
+});
+
+await test('bevels: box, cylinder and extrude keep their size and lose their sharp edges', async () => {
+  const c = await build([
+    { id: 'sharp', op: 'box', size: [1, 0.5, 0.4], output: true },
+    { id: 'chamfer', op: 'box', size: [1, 0.5, 0.4], bevel: 0.05, output: true },
+    { id: 'round', op: 'box', size: [1, 0.5, 0.4], bevel: 0.05, bevel_segments: 4, output: true },
+    { id: 'can', op: 'cylinder', radius: 0.3, height: 0.4, bevel: 0.05, bevel_segments: 3, output: true },
+    { id: 'top', op: 'cylinder', radius: 0.3, height: 0.4, bevel: 0.05, bevel_segments: 3, bevel_ends: 'top', output: true },
+    { id: 'L', op: 'polygon', points: [[0, 0], [1, 0], [1, 0.3], [0.3, 0.3], [0.3, 1], [0, 1]] },
+    { id: 'hole', op: 'circle', radius: 0.08, at: [0.15, 0.6] },
+    { id: 'Lh', op: 'cut2d', from: 'L', with: ['hole'] },
+    { id: 'plate', op: 'extrude', profile: 'Lh', depth: 0.2, bevel: 0.02, bevel_segments: 3, output: true },
+    { id: 'flat', op: 'extrude', profile: 'Lh', depth: 0.2, output: true },
+    { id: 'thin', op: 'rect', size: [0.1, 1] },
+    { id: 'over', op: 'extrude', profile: 'thin', depth: 0.2, bevel: 0.08 },
+    { id: 'twisted', op: 'extrude', profile: 'thin', depth: 0.2, twist: 30, bevel: 0.01 }
+  ]);
+  const vol = id => part(c, id).volume;
+  for (const id of ['chamfer', 'round']) {
+    assert.deepEqual(part(c, id).size.map(v => Math.round(v * 1000)), [1000, 500, 400], id);
+    assert.ok(vol(id) < vol('sharp') && vol(id) > vol('sharp') * 0.9, `${id} ${vol(id)}`);
+  }
+  // A chamfer cuts more off than a rounding of the same size; 12 edges x 0.05^2/2 x length.
+  assert.ok(near(vol('sharp') - vol('chamfer'), 0.05 * 0.05 / 2 * 4 * (1 + 0.5 + 0.4) - 0.0003, 0.002), String(vol('chamfer')));
+  assert.ok(vol('round') > vol('chamfer'));
+  const full = Math.PI * 0.09 * 0.4;
+  assert.ok(vol('can') < full && vol('can') > full * 0.95);
+  assert.ok(vol('top') > vol('can'), 'one bevelled end removes less than two');
+  assert.deepEqual(part(c, 'can').size.map(v => Math.round(v * 1000)), [600, 400, 600]);
+  assert.ok(vol('plate') < vol('flat') && vol('plate') > vol('flat') * 0.9, `${vol('plate')} vs ${vol('flat')}`);
+  assert.deepEqual(part(c, 'plate').size, part(c, 'flat').size);
+  assert.match(opReport(c, 'over').error, /too big for this profile/);
+  assert.match(opReport(c, 'twisted').error, /straight extrusions/);
+});
+
+await test('round_edges rounds any solid off the main thread, and warns when thin parts go', async () => {
+  let stall = 0, last = Date.now();
+  const timer = setInterval(() => { const now = Date.now(); stall = Math.max(stall, now - last); last = now; }, 10);
+  const c = await build([
+    { id: 'slab', op: 'box', size: [0.6, 0.2, 0.4] },
+    { id: 'slot', op: 'box', size: [0.2, 0.4, 0.2], at: [0, 0, 0.15] },
+    { id: 'notched', op: 'cut', from: 'slab', with: ['slot'] },
+    { id: 'r', op: 'round_edges', of: 'notched', radius: 0.03, segments: 8, output: true },
+    { id: 'sharp', op: 'place', of: 'notched', output: true },
+    { id: 'fin', op: 'box', size: [0.4, 0.4, 0.03] },
+    { id: 'gone', op: 'round_edges', of: 'fin', radius: 0.05 },
+    { id: 'plate', op: 'box', size: [0.4, 0.04, 0.4] },
+    { id: 'post', op: 'box', size: [0.02, 0.3, 0.02], at: [0, 0.15, 0] },
+    { id: 'thinned', op: 'union', of: ['plate', 'post'] },
+    { id: 'lost', op: 'round_edges', of: 'thinned', radius: 0.015, segments: 8 },
+    { id: 'dense', op: 'sphere', radius: 0.3, segments: 128 },
+    { id: 'heavy', op: 'round_edges', of: 'dense', radius: 0.01 }
+  ]);
+  clearInterval(timer);
+  assert.ok(stall < 1000, `the event loop stalled ${stall} ms`);
+  const r = part(c, 'r'), sharp = part(c, 'sharp');
+  assert.deepEqual(r.size.map(v => Math.round(v * 100)), sharp.size.map(v => Math.round(v * 100)));
+  assert.ok(r.volume < sharp.volume && r.volume > sharp.volume * 0.93, `${r.volume} vs ${sharp.volume}`);
+  assert.match(opReport(c, 'gone').error, /thinner than 2 x radius/);
+  assert.ok(opReport(c, 'lost').ok);
+  assert.ok((opReport(c, 'lost').warnings || []).some(w => /thinner than 2 x radius/.test(w)) || opReport(c, 'lost').size[1] < 0.1, JSON.stringify(opReport(c, 'lost')));
+  assert.match(opReport(c, 'heavy').error, /triangles: round_edges takes up to/);
+  // The second compile reuses the cached rounding.
+  const t0 = Date.now();
+  await build([
+    { id: 'slab', op: 'box', size: [0.6, 0.2, 0.4] },
+    { id: 'slot', op: 'box', size: [0.2, 0.4, 0.2], at: [0, 0, 0.15] },
+    { id: 'notched', op: 'cut', from: 'slab', with: ['slot'] },
+    { id: 'r', op: 'round_edges', of: 'notched', radius: 0.03, segments: 8, output: true }
+  ]);
+  assert.ok(Date.now() - t0 < 300, `cached rounding took ${Date.now() - t0} ms`);
+});
+
+await test('displace roughens the surface within its amount, repeatably, and only within a region', async () => {
+  const ops = pattern => [
+    { id: 's', op: 'sphere', radius: 0.5, segments: 48 },
+    { id: 'd', op: 'displace', of: 's', amount: 0.04, size: 0.25, pattern, output: true }
+  ];
+  for (const pattern of ['noise', 'rock', 'cells', 'streaks']) {
+    const c = await build(ops(pattern));
+    const d = part(c, 'd');
+    assert.ok(d.triangles > 3000, `${pattern}: subdivided (${d.triangles})`);
+    for (const v of d.size) assert.ok(v > 0.9 && v < 1.0 + 2 * 0.04 + 1e-3, `${pattern}: ${d.size}`);
+    // Radii spread over [r - amount, r + amount] (not a sphere any more; the
+    // sphere's flat facets already sit ~0.001 inside r).
+    const p = d.primitives[0].positions;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < p.length; i += 3) { const r = Math.hypot(p[i], p[i + 1], p[i + 2]); lo = Math.min(lo, r); hi = Math.max(hi, r); }
+    assert.ok(hi - lo > 0.02 && lo > 0.5 - 0.045 && hi < 0.5 + 0.041, `${pattern}: radii ${lo}..${hi}`);
+  }
+  const a = part(await build(ops('rock')), 'd'), b = part(await build(ops('rock')), 'd');
+  assert.deepEqual(Array.from(a.primitives[0].positions.slice(0, 30)), Array.from(b.primitives[0].positions.slice(0, 30)));
+  // within: only the corner near +x+y+z moves.
+  const c = await build([
+    { id: 'cube', op: 'box', size: [1, 1, 1] },
+    { id: 'zone', op: 'sphere', radius: 0.4, at: [0.5, 0.5, 0.5] },
+    { id: 'd', op: 'displace', of: 'cube', amount: 0.03, size: 0.1, pattern: 'rock', within: 'zone', output: true }
+  ]);
+  const p = part(c, 'd').primitives[0].positions;
+  let movedFar = 0, movedNear = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const off = Math.min(...[0, 1, 2].map(k => Math.abs(Math.abs(p[i + k]) - 0.5)));
+    const far = Math.hypot(p[i] - 0.5, p[i + 1] - 0.5, p[i + 2] - 0.5) > 0.45;
+    if (off > 1e-4) { if (far) movedFar += 1; else movedNear += 1; }
+  }
+  assert.equal(movedFar, 0);
+  assert.ok(movedNear > 50, String(movedNear));
+});
+
+await test('beauty renders get the fast renders\' cameras and light, as plain JSON', async () => {
+  const c = await build([
+    { id: 'post', op: 'box', size: [0.2, 1, 0.2], at: [0, 0.5, 0], material: 'oak' },
+    { id: 'light', op: 'look', sky: 'golden_hour', sun_elevation: 20 }
+  ]);
+  const cameras = ['three_quarter', 'low_hero', { position: [1, 1, 2], target: [0, 0.5, 0], fov: 50 }];
+  const setup = beautySetup(c, { cameras });
+  const fast = renderShots(c, { cameras, size: 64, labels: false });
+  assert.deepEqual(setup.shots, fast.shots);
+  const look = setup.look;
+  assert.equal(look.sky, 'golden_hour');
+  assert.ok(near(Math.asin(look.sunDir[1]) * 180 / Math.PI, 20, 0.01));
+  for (const key of ['sunColor', 'envTop', 'envHorizon', 'bgTop', 'bgHorizon', 'groundAlbedo']) assert.equal(look[key].length, 3, key);
+  assert.ok(look.sceneRadius > 0.5 && look.sceneRadius < 0.6, String(look.sceneRadius));
+  assert.deepEqual(JSON.parse(JSON.stringify(setup)), setup);
+  // focus frames a part, like the fast shots; another sky for one call.
+  const day = beautySetup(c, { cameras: ['front'], look: { sky: 'day' } });
+  assert.equal(day.look.sky, 'day');
+  assert.equal(beautySetup({ bounds: null }), null);
+});
+
+await test('the GLB carries the model\'s look for the app\'s viewer', async () => {
+  const c = await build([
+    { id: 'post', op: 'box', size: [0.2, 1, 0.2], at: [0.5, 0.5, 0], material: 'oak' },
+    { id: 'light', op: 'look', sky: 'night' }
+  ]);
+  const json = parseGlb(await writeModelGlb(c, { maxTextureSize: 64 })).json;
+  const look = json.extras.genstudio.look;
+  assert.ok(json.extras.genstudio.model, 'the document is still there');
+  assert.equal(look.sky, 'night');
+  // What Viewer.jsx readModelLook requires.
+  for (const key of ['sunDir', 'sunColor', 'envTop', 'envHorizon', 'bgTop', 'bgHorizon', 'groundAlbedo', 'center']) {
+    assert.ok(Array.isArray(look[key]) && look[key].length === 3 && look[key].every(Number.isFinite), key);
+  }
+  assert.ok(look.sceneRadius > 0);
+  assert.deepEqual(look.center.map(v => Math.round(v * 100) / 100), [0.5, 0.5, 0]);
+  assert.equal(look.exposure, 1.5, 'night brightens the exposure');
+  assert.deepEqual(look, beautySetup(c).look);
+  // A model without a look op is shown in the default studio look.
+  const plain = parseGlb(await writeModelGlb(await build([{ id: 'b', op: 'box', size: [1, 1, 1] }]), { maxTextureSize: 64 })).json;
+  assert.equal(plain.extras.genstudio.look.sky, 'studio');
+  // An empty model has no look (nothing to light).
+  assert.equal(parseGlb(await writeModelGlb(await build([]))).json.extras.genstudio.look, undefined);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

@@ -11,7 +11,7 @@
 //   shape    3-D geometry: closed solids (booleans work) and open surfaces
 // Shape ops also take the PLACEMENT fields (at / rotate / scale: scale, then
 // rotate, then move; `at` may list several points = one copy at each) and the
-// APPEARANCE fields (name / color / roughness / metallic / output). A shape no
+// APPEARANCE fields (name / material / color / roughness / metallic / output). A shape no
 // other op uses is an output PART of the model; `output` overrides that.
 import {
   AXES, PROFILE_VIEWS, VIEW_BASES, add, alignZ, applyPoint, axisFromZ, basisMatrix, cross, dedupePoints,
@@ -24,6 +24,11 @@ import {
   traceRay
 } from './sdf.js';
 import { HAND_POSES, handFields, hairFields } from './character.js';
+import { SKIES, SKY_NAMES } from './render.js';
+import { MATERIALS, MATERIAL_NAMES } from './materials.js';
+import { bevelCorners, bevelExtrusion } from './bevel.js';
+import { cells3, fbm3, ridged3 } from './noise.js';
+import { Worker } from 'node:worker_threads';
 
 // ---- field types ------------------------------------------------------------
 
@@ -87,9 +92,10 @@ export const PLACE_FIELDS = {
 };
 export const LOOK_FIELDS = {
   name: opt('string', null, 'part name in the saved model (default: the op id)'),
-  color: opt('color', null, 'base colour of this part'),
-  roughness: opt('number', 0.6, 'roughness 0..1'),
-  metallic: opt('number', 0, 'metalness 0..1'),
+  material: opt('string', null, 'a material preset name or the id of a material op (default: plain, in "color")'),
+  color: opt('color', null, 'base colour of this part (tints its material)'),
+  roughness: opt('number', null, 'roughness 0..1 (default: the material\'s, plain 0.6)'),
+  metallic: opt('number', null, 'metalness 0..1 (default: the material\'s, plain 0)'),
   output: opt('bool', null, 'force this shape to be a part (true) or hide it (false); default: a shape no other op uses is a part')
 };
 // Profiles have their own 2-D placement.
@@ -300,9 +306,11 @@ export const FAMILIES = [
   { id: 'solids', title: 'Profile to solid', blurb: 'Turn a profile (or a path) into a closed solid.' },
   { id: 'primitives', title: 'Primitives', blurb: 'Ready-made solids, centred on the origin unless placed.' },
   { id: 'combine', title: 'Combine, repeat', blurb: 'Booleans, copies and symmetry. Booleans need closed solids.' },
-  { id: 'deform', title: 'Deform', blurb: 'Bend, twist, taper and smooth a shape.' },
+  { id: 'deform', title: 'Deform, surface detail', blurb: 'Bend, twist, taper and smooth a shape; round_edges and displace add surface detail (see DETAIL).' },
   { id: 'organic', title: 'Organic', blurb: 'Creatures, characters, cloth: blend melts shapes into one smooth body like clay; loft skins a stack of cross-sections (torsos, sleeves, robes, boots).' },
-  { id: 'character', title: 'Characters', blurb: 'Detail for creatures and characters: sculpt draws brush strokes on a surface (faces, folds, creases); hand, eye and hair build those parts whole from a few settings - never a sphere for a hand.' }
+  { id: 'character', title: 'Characters', blurb: 'Detail for creatures and characters: sculpt draws brush strokes on a surface (faces, folds, creases); hand, eye and hair build those parts whole from a few settings - never a sphere for a hand.' },
+  { id: 'look', title: 'Look', blurb: 'How the model is lit and presented in render_shot, the lit views and the Workspace viewer. Builds no geometry.' },
+  { id: 'material', title: 'Materials', blurb: `What each part is made of: textures (colour, roughness, metalness, relief) that tile at a real-world size. A shape takes "material": a preset name, or the id of a material op that changes a preset. Presets: ${MATERIAL_NAMES.join(', ')}. Builds no geometry.` }
 ];
 
 export const OPS = {};
@@ -471,6 +479,8 @@ op('helix', {
 });
 
 // -- profile to solid --
+const BEVEL = opt('number', 0, 'edge bevel size in metres (0.002-0.01 for most objects): edges catch the light instead of being razor sharp');
+const BEVEL_SEGMENTS = opt('int', 1, 'bevel steps: 1 = a flat chamfer, 3-4 = a rounded edge');
 op('extrude', {
   family: 'solids', makes: 'shape', place: true,
   summary: 'give a profile depth. view says where the profile is drawn as SEEN from: "front" = (u, v) are screen right and up when looking at the front, so trace a front reference directly; the depth goes along the view axis, centred on the origin unless center is false (then it grows toward the viewer)',
@@ -482,10 +492,21 @@ op('extrude', {
     taper: opt('scale2', 1, 'scale of the far end (1 = straight walls, 0 = a point)'),
     twist: opt('number', 0, 'degrees the far end turns'),
     divisions: opt('int', 0, 'extra slices along the depth (needed for twist)'),
+    bevel: BEVEL, bevel_segments: BEVEL_SEGMENTS,
+    bevel_sides: oneOf(['both', 'front', 'back'], 'both', 'which rims to bevel: front = the side toward the viewer of the view'),
     ...PLACE_FIELDS, ...LOOK_FIELDS
   },
-  build(a) {
+  build(a, k) {
     if (!(a.depth > 0)) throw new Error('depth must be positive');
+    if (a.bevel > 0) {
+      const straight = (Array.isArray(a.taper) ? a.taper.every(t => t === 1) : a.taper === 1) && !a.twist;
+      if (!straight) throw new Error('bevel works on straight extrusions (no taper or twist)');
+      const z0 = a.center ? -a.depth / 2 : 0;
+      const mesh = bevelExtrusion(k, a.profile.toPolygons(), z0, z0 + a.depth, a.bevel, Math.max(1, Math.round(a.bevel_segments)),
+        { back: a.bevel_sides !== 'front', front: a.bevel_sides !== 'back' });
+      const b = VIEW_BASES[a.view];
+      return shapeOf([solidFromTriangles(k, mesh.positions, mesh.indices, 'the bevelled extrusion').transform(basisMatrix(b.right, b.up, b.toward))]);
+    }
     const divisions = a.twist && !a.divisions ? Math.ceil(Math.abs(a.twist) / 10) : a.divisions;
     const taper = Array.isArray(a.taper) ? a.taper : [a.taper, a.taper];
     const local = a.profile.extrude(a.depth, divisions, a.twist, taper, a.center);
@@ -632,11 +653,22 @@ function axisSegment(a, defaultLength) {
 
 op('box', {
   family: 'primitives', makes: 'shape', place: true,
-  summary: 'box of full size [x, y, z] centred on the origin; radius rounds every edge and corner',
-  fields: { size: req('vec3', '[width x, height y, depth z]'), radius: opt('number', 0, 'edge rounding radius'), segments: opt('int', 16, 'segments in a full circle of the rounding'), ...PLACE_FIELDS, ...LOOK_FIELDS },
-  build(a, k) {
+  summary: 'box of full size [x, y, z] centred on the origin; bevel chamfers or rounds its edges, radius rounds edges and corners into a soft block',
+  fields: { size: req('vec3', '[width x, height y, depth z]'), bevel: BEVEL, bevel_segments: BEVEL_SEGMENTS, radius: opt('number', 0, 'edge rounding radius (round corners too; same as bevel with several segments)'), segments: opt('int', 16, 'segments in a full circle of the rounding'), ...PLACE_FIELDS, ...LOOK_FIELDS },
+  build(a, k, ctx) {
     const [x, y, z] = a.size;
     if (!(x > 0 && y > 0 && z > 0)) throw new Error('size must be positive');
+    if (a.bevel > 0 && !(a.radius > 0)) {
+      const b = Math.min(a.bevel, Math.min(x, y, z) / 2 * 0.98);
+      if (b < a.bevel) ctx.warn(`bevel ${a.bevel} is more than half the box: used ${b.toFixed(4)}`);
+      if (Math.round(a.bevel_segments) > 1) {
+        a = { ...a, radius: b, segments: Math.max(8, 4 * Math.round(a.bevel_segments)) };
+      } else {
+        // A chamfered box: the hull of three boxes, each pulled in on two axes.
+        const parts = [[x, y - 2 * b, z - 2 * b], [x - 2 * b, y, z - 2 * b], [x - 2 * b, y - 2 * b, z]].map(sz => k.Manifold.cube(sz, true));
+        return shapeOf([k.Manifold.hull(parts)], [], sdfRoundBox([x / 2, y / 2, z / 2], 0));
+      }
+    }
     if (!(a.radius > 0)) return shapeOf([k.Manifold.cube([x, y, z], true)], [], sdfRoundBox([x / 2, y / 2, z / 2], 0));
     const r = Math.min(a.radius, x / 2, y / 2, z / 2) * 0.999;
     const ball = k.Manifold.sphere(r, Math.max(8, a.segments));
@@ -647,14 +679,30 @@ op('box', {
     return shapeOf([k.Manifold.hull(corners)], [], sdfRoundBox([x / 2, y / 2, z / 2], r));
   }
 });
-const cylinderBuild = (defaultTop) => (a, k) => {
+const cylinderBuild = (defaultTop) => (a, k, ctx) => {
   if (!(a.radius > 0)) throw new Error('radius must be positive');
   const top = a.radius_top ?? defaultTop ?? a.radius;
   if (top < 0) throw new Error('radius_top cannot be negative');
   const seg = axisSegment(a, a.height);
   const field = sdfTransform(sdfCappedCone([0, 0, -seg.length / 2], [0, 0, seg.length / 2], a.radius, Math.max(top, 1e-6)), seg.matrix);
+  if (a.bevel > 0) {
+    // The rim profile (u = radius, v = along the axis), bevelled, revolved.
+    const h = seg.length / 2;
+    const ends = a.bevel_ends || 'both';
+    const limit = Math.min(seg.length / (ends === 'both' ? 2 : 1), Math.max(a.radius, top)) * 0.98;
+    const b = Math.min(a.bevel, limit);
+    if (b < a.bevel) ctx.warn(`bevel ${a.bevel} does not fit: used ${b.toFixed(4)}`);
+    const pts = [[0, -h], [a.radius, -h], [top, h], [0, h]];
+    const which = [];
+    if (ends !== 'top' && a.radius > 1e-9) which.push(1);
+    if (ends !== 'bottom' && top > 1e-9) which.push(2);
+    const outline = bevelCorners(pts, which, b, Math.max(1, Math.round(a.bevel_segments)));
+    const solid = k.newCrossSection([outline]).revolve(Math.max(3, a.segments), 360);
+    return shapeOf([solid.transform(seg.matrix)], [], field);
+  }
   return shapeOf([k.Manifold.cylinder(seg.length, a.radius, top, Math.max(3, a.segments), true).transform(seg.matrix)], [], field);
 };
+const BEVEL_ENDS = oneOf(['both', 'top', 'bottom'], 'both', 'which rims to bevel (top = the "to" / +axis end)');
 op('cylinder', {
   family: 'primitives', makes: 'shape', place: true,
   summary: 'cylinder centred on the origin along an axis, or from one point to another; radius_top makes a frustum',
@@ -662,6 +710,7 @@ op('cylinder', {
     radius: req('number', 'radius'), height: opt('number', null, 'height (not needed with from/to)'),
     radius_top: opt('number', null, 'radius at the top end'), axis: AXIS, segments: SEGMENTS,
     from: opt('vec3', null, 'centre of one end'), to: opt('vec3', null, 'centre of the other end'),
+    bevel: BEVEL, bevel_segments: BEVEL_SEGMENTS, bevel_ends: BEVEL_ENDS,
     ...PLACE_FIELDS, ...LOOK_FIELDS
   },
   build: cylinderBuild(null)
@@ -673,6 +722,7 @@ op('cone', {
     radius: req('number', 'base radius'), height: opt('number', null, 'height (not needed with from/to)'),
     radius_top: opt('number', 0, 'top radius'), axis: AXIS, segments: SEGMENTS,
     from: opt('vec3', null, 'centre of the base'), to: opt('vec3', null, 'tip'),
+    bevel: BEVEL, bevel_segments: BEVEL_SEGMENTS, bevel_ends: BEVEL_ENDS,
     ...PLACE_FIELDS, ...LOOK_FIELDS
   },
   build: cylinderBuild(0)
@@ -981,6 +1031,180 @@ op('smooth', {
       return out;
     });
     if (!solids.length) throw new Error(`"${ctx.refName('of')}" has no solid to smooth`);
+    return shapeOf(solids, a.of.surfaces);
+  }
+});
+
+// round_edges and displace remesh their input: cached by the input's mesh
+// and settings (every model_ops call recompiles the whole document).
+const DETAIL_CACHE = new Map();
+function remember(key, arrays) {
+  DETAIL_CACHE.delete(key);
+  if (DETAIL_CACHE.size >= 24) DETAIL_CACHE.delete(DETAIL_CACHE.keys().next().value);
+  DETAIL_CACHE.set(key, arrays);
+  return arrays;
+}
+function recall(key) {
+  const hit = DETAIL_CACHE.get(key);
+  if (hit) remember(key, hit);
+  return hit;
+}
+function cachedSolid(k, key, what, make) {
+  const hit = recall(key) || remember(key, make());
+  return solidFromTriangles(k, hit.positions, hit.indices, what);
+}
+
+/** The Minkowski opening of round_edges, on a worker thread (roundWorker.js). */
+const ROUND_EDGES_TIMEOUT_MS = 90000;
+function roundOnWorker(arrays, radius, segments, concave) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./roundWorker.js', import.meta.url), { workerData: { positions: arrays.positions, indices: arrays.indices, radius, segments, concave } });
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.terminate().catch(() => {});
+      fn(value);
+    };
+    const timer = setTimeout(() => settle(reject, new Error(`took over ${ROUND_EDGES_TIMEOUT_MS / 1000} s: round fewer triangles (lower segments of the inputs, or bevel them instead)`)), ROUND_EDGES_TIMEOUT_MS);
+    worker.on('message', (m) => {
+      if (m?.type === 'done') settle(resolve, m.result);
+      else if (m?.type === 'error') settle(reject, new Error(m.message));
+    });
+    worker.on('error', err => settle(reject, err));
+    worker.on('exit', code => settle(reject, new Error(`the rounding worker stopped (exit code ${code})`)));
+  });
+}
+
+const ROUND_EDGES_MAX_TRIANGLES = 6000;
+op('round_edges', {
+  family: 'deform', makes: 'shape', place: true,
+  summary: 'round the outer edges of ANY solid (cuts, booleans, extrusions) by radius: it is shrunk by the radius and grown back with a ball. Anything thinner than 2 x radius disappears. concave also fills inner corners. For simple shapes prefer the bevel field (box, cylinder, extrude): instant',
+  fields: {
+    of: req('ref', 'shape id', { kinds: ['shape'] }),
+    radius: req('number', 'rounding radius in metres (small: 0.002-0.02)'),
+    concave: opt('bool', false, 'also round the inner corners (fillets), twice as slow'),
+    segments: opt('int', 12, 'segments of the rounding ball'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  async build(a, k, ctx) {
+    if (!(a.radius > 0)) throw new Error('radius must be positive');
+    const seg = Math.max(6, Math.min(24, Math.round(a.segments)));
+    const sources = solidsOf(a.of);
+    if (!sources.length) throw new Error(`"${ctx.refName('of')}" has no solid to round`);
+    const solids = [];
+    for (const solid of sources) {
+      const tris = solid.numTri();
+      if (tris > ROUND_EDGES_MAX_TRIANGLES) {
+        throw new Error(`"${ctx.refName('of')}" has ${tris} triangles: round_edges takes up to ${ROUND_EDGES_MAX_TRIANGLES} (it is slow on dense meshes). Bevel the box / cylinder / extrude inputs instead, lower their segments, or use smooth`);
+      }
+      const arrays = solidArrays(solid);
+      const before = solid.volume();
+      const key = `round|${fingerprint(arrays)}|${a.radius}|${a.concave}|${seg}`;
+      let hit = recall(key);
+      if (!hit) {
+        const t0 = Date.now();
+        hit = await roundOnWorker(arrays, a.radius, seg, a.concave);
+        if (!hit.indices.length) throw new Error(`everything in "${ctx.refName('of')}" is thinner than 2 x radius (${2 * a.radius}): use a smaller radius`);
+        remember(key, hit);
+        ctx.note({ ms_rounding: Date.now() - t0 });
+      }
+      const out = solidFromTriangles(k, hit.positions, hit.indices, 'the rounded shape');
+      if (out.volume() < before * 0.8) ctx.warn(`lost ${Math.round((1 - out.volume() / before) * 100)}% of its volume: parts thinner than 2 x radius (${2 * a.radius} m) were removed or thinned - use a smaller radius`);
+      solids.push(out);
+    }
+    return shapeOf(solids, a.of.surfaces);
+  }
+});
+
+const DISPLACE_MAX_TRIANGLES = 250000;
+op('displace', {
+  family: 'deform', makes: 'shape', place: true,
+  summary: 'roughen a solid\'s SURFACE: rock, bark, hammered metal, worn stone, lumpy clay. The surface is subdivided finely, then every point moves in or out along its normal by a noise pattern. Keep amount small next to size',
+  fields: {
+    of: req('ref', 'shape id', { kinds: ['shape'] }),
+    amount: req('number', 'how far the surface moves in metres, at most (a rock 0.02-0.1, hammered metal 0.001-0.003)'),
+    size: opt('number', null, 'size of the bumps in metres (default: a tenth of the shape)'),
+    pattern: oneOf(['noise', 'rock', 'cells', 'streaks'], 'noise', 'noise = smooth lumps; rock = ridges and cracks; cells = a dome per cell (hammered metal, scales, cobbles); streaks = grooves along axis (bark, wood, fibres)'),
+    axis: AXIS,
+    octaves: opt('int', 4, 'layers of finer detail (1 = smooth large lumps, 6 = gritty)'),
+    detail: opt('number', null, 'triangle edge length after subdividing (default size / 6): smaller = finer and heavier'),
+    within: opt('ref', null, 'only displace the surface inside this shape (a helper box or sphere: a worn corner, a rough base)', { kinds: ['shape'] }),
+    fade: opt('number', null, 'distance over which the effect fades out at the edge of within (default: size)'),
+    seed: opt('int', 0, 'another number = another pattern'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    if (!(a.amount > 0)) throw new Error('amount must be positive');
+    const sources = solidsOf(a.of);
+    if (!sources.length) throw new Error(`"${ctx.refName('of')}" has no solid to displace`);
+    let region = null;
+    if (a.within) {
+      const ws = solidsOf(a.within);
+      if (!ws.length) throw new Error('within: the shape has no solid');
+      if (a.within.field && !a.within.surfaces.length) region = a.within.field;
+      else {
+        const arr = solidArrays(unionSolids(k, ws));
+        region = meshDistanceField(arr.positions, arr.indices);
+      }
+    }
+    const solids = sources.map((solid) => {
+      const b = solid.boundingBox();
+      const longest = Math.max(...b.max.map((v, i) => v - b.min[i]));
+      const size = a.size > 0 ? a.size : longest / 10;
+      if (a.amount > size) ctx.warn(`amount ${a.amount} is more than the bump size ${size}: the surface may fold through itself`);
+      let edge = a.detail > 0 ? a.detail : size / 6;
+      const area = solid.surfaceArea();
+      const estimate = area / (0.43 * edge * edge);
+      if (estimate > DISPLACE_MAX_TRIANGLES) {
+        edge = Math.sqrt(area / (0.43 * DISPLACE_MAX_TRIANGLES));
+        ctx.warn(`too fine for this shape: detail raised to ${edge.toFixed(4)} m (${DISPLACE_MAX_TRIANGLES} triangles at most)`);
+      }
+      const arrays = solidArrays(solid);
+      const fade = a.fade > 0 ? a.fade : size;
+      const key = `displace|${fingerprint(arrays)}|${a.amount}|${size}|${a.pattern}|${a.axis}|${a.octaves}|${edge}|${a.seed}|${a.within ? ctx.refName('within') + fade : ''}`;
+      return cachedSolid(k, key, 'the displaced shape', () => {
+        const fine = solidArrays(solid.refineToLength(edge).setProperties(3, (o, pos) => { o[0] = pos[0]; o[1] = pos[1]; o[2] = pos[2]; }));
+        const P = fine.positions, I = fine.indices;
+        // Area-weighted vertex normals.
+        const N = new Float64Array(P.length);
+        for (let t = 0; t < I.length; t += 3) {
+          const i0 = I[t] * 3, i1 = I[t + 1] * 3, i2 = I[t + 2] * 3;
+          const ux = P[i1] - P[i0], uy = P[i1 + 1] - P[i0 + 1], uz = P[i1 + 2] - P[i0 + 2];
+          const vx = P[i2] - P[i0], vy = P[i2 + 1] - P[i0 + 1], vz = P[i2 + 2] - P[i0 + 2];
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          for (const i of [i0, i1, i2]) { N[i] += nx; N[i + 1] += ny; N[i + 2] += nz; }
+        }
+        const octaves = Math.max(1, Math.min(8, Math.round(a.octaves)));
+        const along = { x: 0, y: 1, z: 2 }[a.axis];
+        const out = new Float64Array(P.length);
+        for (let i = 0; i < P.length; i += 3) {
+          const x = P[i], y = P[i + 1], z = P[i + 2];
+          let w = 1;
+          if (region) {
+            const d = region.distance(x, y, z);
+            w = d <= -fade ? 1 : d >= 0 ? 0 : -d / fade;
+            w = w * w * (3 - 2 * w);
+          }
+          let h = 0;
+          if (w > 0) {
+            const sx = x / size, sy = y / size, sz = z / size;
+            if (a.pattern === 'rock') h = ridged3(sx, sy, sz, octaves, a.seed);
+            else if (a.pattern === 'cells') { const c = cells3(sx, sy, sz, a.seed); h = (1 - (1 - c) * (1 - c)) * 2 - 1; }
+            else if (a.pattern === 'streaks') {
+              const q = [sx * 4, sy * 4, sz * 4];
+              q[along] = [sx, sy, sz][along] * 0.25;
+              h = -Math.abs(fbm3(q[0], q[1], q[2], octaves, a.seed)) * 2 + 0.5;
+            } else h = fbm3(sx, sy, sz, octaves, a.seed);
+          }
+          const nl = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
+          const m = a.amount * w * Math.max(-1, Math.min(1, h));
+          out[i] = x + (N[i] / nl) * m; out[i + 1] = y + (N[i + 1] / nl) * m; out[i + 2] = z + (N[i + 2] / nl) * m;
+        }
+        return { positions: out, indices: I };
+      });
+    });
     return shapeOf(solids, a.of.surfaces);
   }
 });
@@ -1562,6 +1786,52 @@ op('hair', {
     const { solid } = meshField(k, ctx, { key, makeField, cell, what: 'the hair' });
     const b = solid.boundingBox();
     return shapeOf([solid], [], lazyField({ min: b.min, max: b.max }, makeField));
+  }
+});
+
+op('look', {
+  family: 'look', makes: 'look',
+  summary: 'the lighting the model is shown in: a sky preset with its sun, plus exposure, fog and the ground. One per model (if there are several, the last one in the list counts). Without one, renders use "studio"',
+  fields: {
+    sky: oneOf(SKY_NAMES, 'studio', `the light: ${SKY_NAMES.map(n => `${n} = ${SKIES[n].desc}`).join('; ')}`),
+    sun_azimuth: opt('number', null, 'where the sun (key light) comes from, degrees: 0 = from the front (+Z), 90 = from the model\'s left (+X), -90 = from its right, 180 = from behind (default: the preset\'s)'),
+    sun_elevation: opt('number', null, 'sun height above the horizon, degrees: low = long shadows and warm rim light, high = short shadows'),
+    sun_color: opt('color', null, 'sun colour (default: the preset\'s)'),
+    sun_strength: opt('number', 1, 'multiplies the preset\'s sun'),
+    sky_strength: opt('number', 1, 'multiplies the light from the sky, which fills the shadows'),
+    softness: opt('number', null, 'shadow edges: 0 = crisp, 1 = very soft (default: the preset\'s)'),
+    exposure: opt('number', 0, 'brightness in stops: +1 = twice as bright, -1 = half'),
+    fog: opt('number', null, 'haze 0..1 that grows with distance (depth for large scenes; default: the preset\'s)'),
+    fog_color: opt('color', null, 'haze colour (default: the horizon)'),
+    ground: opt('bool', true, 'show the ground (y = 0) the model stands on and casts its shadow on'),
+    ground_color: opt('color', null, 'ground colour (default: the preset\'s)'),
+    background: opt('color', null, 'a plain background colour instead of the sky (the lighting stays the preset\'s)')
+  },
+  build(a) {
+    return { kind: 'look', settings: a };
+  }
+});
+
+op('material', {
+  family: 'material', makes: 'material',
+  summary: 'a named material: a preset with your colour, size, wear... Parts use it with "material": "<this id>". Several parts can share it',
+  fields: {
+    preset: oneOf(MATERIAL_NAMES, 'plain', `what it starts from: ${MATERIAL_NAMES.map(n => `${n} = ${MATERIALS[n].desc}`).join('; ')}`),
+    color: opt('color', null, 'main colour (default: the preset\'s; a part\'s own color tints it again)'),
+    accent: opt('color', null, 'second colour: grain, gaps, mortar, rust, bare metal under paint (default: the preset\'s, or a darker shade of color)'),
+    roughness: opt('number', null, 'roughness 0..1 (default: the preset\'s)'),
+    metallic: opt('number', null, 'metalness 0..1 (default: the preset\'s)'),
+    scale: opt('number', null, 'metres one texture repeat covers: bigger = bigger bricks, boards, grain (default: the preset\'s - see its description)'),
+    wear: opt('number', null, '0..1: chipped paint, rust, stains, grime in the cavities (default: the preset\'s)'),
+    bump: opt('number', 1, 'relief strength: 0 = flat, 2 = twice as deep'),
+    rotate: opt('number', 0, '90 turns the pattern a quarter turn (wood grain or boards running up instead of across)'),
+    emissive: opt('color', null, 'glow colour: the part gives off light (glowing preset: its colour)'),
+    emissive_strength: opt('number', null, 'glow brightness (default 1; 2-4 = a bright lamp that outshines the light around it)'),
+    resolution: opt('int', 1024, 'texture size in pixels: 512, 1024 or 2048 (2048 only when the user asks for it)'),
+    seed: opt('int', 0, 'another number = another variation of the same pattern')
+  },
+  build(a) {
+    return { kind: 'material', settings: a };
   }
 });
 
