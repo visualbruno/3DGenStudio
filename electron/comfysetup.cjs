@@ -1402,9 +1402,39 @@ async function updateComfyUI({ uv, appRoot, installDir, dataDir, venvDir, appVer
 }
 
 // ---- launcher ---------------------------------------------------------------
+// Optional startup flags picked in Settings → ComfyUI (apis.comfyui.attention /
+// apis.comfyui.fast). See https://docs.comfy.org/development/comfyui-server/startup-flags.
+const ATTENTION_FLAGS = { flash: '--use-flash-attention', ck: '--use-ck-attention' };
+const FAST_FEATURES = ['fp16_accumulation', 'fp8_matrix_mult', 'cublas_ops', 'autotune'];
+
+// The manifest's launchArgs merged with the user's choices. ComfyUI puts every
+// --use-*-attention flag in ONE mutually exclusive argparse group, so passing the
+// manifest's --use-flash-attention next to --use-ck-attention would make main.py
+// exit with a usage error: a user choice REPLACES the manifest's attention flag.
+// Same for --fast, whose nargs="*" would swallow a following feature list.
+// --fast with no values enables every feature, so all four selected → bare --fast.
+function comfyLaunchOptionArgs(manifestArgs, { attention, fast } = {}) {
+  const attnFlag = ATTENTION_FLAGS[attention] || null;
+  const features = FAST_FEATURES.filter((f) => Array.isArray(fast) && fast.includes(f));
+  const out = [];
+  for (let i = 0; i < manifestArgs.length; i += 1) {
+    const a = manifestArgs[i];
+    if (attnFlag && /^--use-[\w-]*attention$/.test(a)) continue;
+    if (features.length && a === '--fast') {
+      while (i + 1 < manifestArgs.length && !String(manifestArgs[i + 1]).startsWith('--')) i += 1;
+      continue;
+    }
+    out.push(a);
+  }
+  if (attnFlag) out.push(attnFlag);
+  if (features.length) out.push('--fast', ...(features.length === FAST_FEATURES.length ? [] : features));
+  return out;
+}
+
 // `gpu` is a GPU UUID from listNvidiaGpus (already checked to be present), or
 // null for ComfyUI's own default — which on Windows is "force device 0".
-function startComfyUI({ appRoot, installDir, dataDir, venvDir, port, gpu, logStream, log }) {
+// `options` is { attention, fast } from Settings — see comfyLaunchOptionArgs.
+function startComfyUI({ appRoot, installDir, dataDir, venvDir, port, gpu, options, logStream, log }) {
   const write = (s) => { try { logStream && logStream.write(s); } catch { /* ignore */ } };
   const vp = venvPython(venvDir);
   if (!fs.existsSync(vp) || !fs.existsSync(path.join(installDir, 'main.py'))) {
@@ -1416,6 +1446,7 @@ function startComfyUI({ appRoot, installDir, dataDir, venvDir, port, gpu, logStr
   try {
     extraArgs = loadManifest(appRoot).launchArgs || [];
   } catch { /* manifest problems already surfaced during setup */ }
+  extraArgs = comfyLaunchOptionArgs(extraArgs, options);
 
   // Keep models/input/output/user/temp in the writable data dir so reinstalling
   // ComfyUI never touches the user's models.
@@ -1472,7 +1503,7 @@ function startComfyUI({ appRoot, installDir, dataDir, venvDir, port, gpu, logStr
   const exited = new Promise((resolve) => { settleExit = resolve; });
 
   try {
-    log && log(`Starting ComfyUI on port ${port}…`);
+    log && log(`Starting ComfyUI on port ${port}${extraArgs.length ? ` (${extraArgs.join(' ')})` : ''}…`);
     proc = spawn(vp, args, {
       cwd: installDir,
       // utf8Env is MANDATORY on Windows here. We capture stdout/stderr through
@@ -1526,6 +1557,7 @@ module.exports = {
   selectFlashAttn,
   setupComfyUI,
   startComfyUI,
+  comfyLaunchOptionArgs,
   readInstallState,
   planComfyUpdate,
   updateComfyUI,

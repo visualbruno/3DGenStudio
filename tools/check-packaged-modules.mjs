@@ -13,6 +13,7 @@
 //     own import list is not enough — this walks the graph transitively.
 //   * the two allowlists are in different files with different syntax, and
 //     adding a module to one is no reminder to add it to the other.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -117,6 +118,35 @@ if (problems.length) {
   for (const problem of problems) console.error(`  ${problem}`);
   console.error('\nA packaged build will crash at startup with ERR_MODULE_NOT_FOUND.');
   process.exit(1);
+}
+
+// Bundled unix executables must be stored with the execute bit (100755). The
+// Linux and macOS builds run on CI from a git checkout, which writes files
+// with the mode git records. A 100644 binary ends up non-executable inside the
+// read-only AppImage, and spawning it fails with EACCES; that broke Optimize
+// and LODs on Linux. On Windows, update the mode with
+// `git update-index --chmod=+x <file>`, because the file system cannot. The
+// check is skipped where there is no git (e.g. a source tarball).
+const UNIX_EXECUTABLES = [
+  'tools/meshoptimizer/linux/gltfpack',
+  'tools/meshoptimizer/macos/arm/gltfpack',
+];
+let staged = null;
+try {
+  staged = execFileSync('git', ['ls-files', '-s', '--', ...UNIX_EXECUTABLES], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+} catch { /* not a git checkout */ }
+if (staged !== null) {
+  const modes = new Map(staged.trim().split('\n').filter(Boolean).map(line => {
+    const [mode, , , file] = line.split(/\s+/);
+    return [file, mode];
+  }));
+  const notExecutable = UNIX_EXECUTABLES.filter(file => modes.get(file) !== '100755');
+  if (notExecutable.length) {
+    console.error('Bundled unix executables not stored as executable in git:\n');
+    for (const file of notExecutable) console.error(`  ${file} (${modes.get(file) ?? 'not tracked'}) — run: git update-index --chmod=+x ${file}`);
+    console.error('\nA packaged Linux/macOS build cannot run them (spawn EACCES).');
+    process.exit(1);
+  }
 }
 
 console.log(`All ${modules.length} modules reachable from server.js ship in both the Docker image and the desktop build:`);

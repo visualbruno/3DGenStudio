@@ -197,6 +197,13 @@ hand-maintained fields (`wheelHost`, `launchArgs`, `verifyImports`). The lock is
 platform-specific, so run it once per platform you ship; each run merges its
 build into the manifest rather than replacing the others.
 
+`launchArgs` are only the defaults. Settings → ComfyUI lets the user choose the
+attention backend (`apis.comfyui.attention`: `flash` | `ck`) and `--fast`
+features (`apis.comfyui.fast`), and `comfyLaunchOptionArgs` in
+`electron/comfysetup.cjs` **replaces** any `--use-*-attention` / `--fast` from
+`launchArgs` with the user's choice. It doesn't add a second one, because ComfyUI
+rejects two attention flags (`not allowed with argument`) and won't start.
+
 > [!WARNING]
 > **Only `builds[]` is per-platform.** `comfyui.repo`, `comfyui.ref`,
 > `pythonVersion` and the entire `customNodes` array are GLOBAL, and every run

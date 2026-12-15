@@ -785,14 +785,17 @@ function serviceRegistry() {
       isInstalled: () => comfyReady(),
       // The port is chosen at install time (to dodge a user's own ComfyUI) and
       // stored in settings, so it must be read at start time, not at boot. Same
-      // for the GPU picked in Settings.
+      // for the GPU and the attention / --fast options picked in Settings.
       resolveLaunch: async (svc) => {
-        resolveConfiguredGpu(svc, await resolveConfiguredPort(svc, COMFY_PORT_DEFAULT));
+        const api = await resolveConfiguredPort(svc, COMFY_PORT_DEFAULT);
+        resolveConfiguredGpu(svc, api);
+        svc.launchOptions = { attention: api?.attention || '', fast: Array.isArray(api?.fast) ? api.fast : [] };
       },
       start(port) {
         return startComfyUI({
           appRoot: APP_ROOT, installDir: COMFY_DIR, dataDir: COMFY_DATA, venvDir: COMFY_VENV,
-          port, gpu: this.gpu, logStream: openLogStream('comfyui.log'), log,
+          port, gpu: this.gpu, options: this.launchOptions,
+          logStream: openLogStream('comfyui.log'), log,
         });
       },
     },

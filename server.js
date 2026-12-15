@@ -6,7 +6,7 @@ import { Buffer } from 'buffer';
 import { randomUUID } from 'crypto';
 import { createAssetEditRecord, createBrushChildRecord, resolveProjectImageSource, resolveProjectMeshSource } from './storage.js';
 import fs from 'fs/promises';
-import { createWriteStream, existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, constants as fsConstants } from 'node:fs';
 import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import process from 'node:process';
@@ -10275,6 +10275,34 @@ function resolveGltfpackPath() {
   throw new Error(`Unsupported platform for gltfpack: ${platform}`);
 }
 
+// The path to spawn: the bundled binary, or a private executable copy of it.
+// A unix binary without its execute bit fails with EACCES. A source checkout
+// can chmod its own copy, but a packaged Linux app runs from a read-only
+// AppImage mount (or a root-owned /opt for the .deb), where chmod fails with
+// EROFS/EPERM. There the binary is copied to the temp folder and made
+// executable once per process. The copy is checked on every call, because a
+// tmp cleaner can delete it under a long-running app.
+let gltfpackCopy = null;
+async function canExecute(file) {
+  try { await fs.access(file, fsConstants.X_OK); return true; } catch { return false; }
+}
+async function runnableGltfpackPath() {
+  const binaryPath = resolveGltfpackPath();
+  if (!existsSync(binaryPath)) {
+    throw new Error(`gltfpack binary not found at ${binaryPath}`);
+  }
+  if (process.platform === 'win32' || await canExecute(binaryPath)) return binaryPath;
+  try { await fs.chmod(binaryPath, 0o755); } catch { /* read-only install */ }
+  if (await canExecute(binaryPath)) return binaryPath;
+  if (gltfpackCopy && existsSync(gltfpackCopy) && await canExecute(gltfpackCopy)) return gltfpackCopy;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gltfpack-'));
+  const copy = path.join(dir, 'gltfpack');
+  await fs.copyFile(binaryPath, copy);
+  await fs.chmod(copy, 0o755);
+  gltfpackCopy = copy;
+  return copy;
+}
+
 // One gltfpack invocation. `flags` picks the simplifier's behaviour; see
 // runGltfpack for how they are chosen.
 // Returns { buffer, triangles, inputTriangles } — the counts come from the -v
@@ -10287,14 +10315,7 @@ async function spawnGltfpack(inputBuffer, ratio, flags = {}) {
     lockBorder = false,
     update = false,
   } = flags;
-  const binaryPath = resolveGltfpackPath();
-  if (!existsSync(binaryPath)) {
-    throw new Error(`gltfpack binary not found at ${binaryPath}`);
-  }
-  // git-checked-out unix binaries may lack the execute bit.
-  if (process.platform !== 'win32') {
-    try { await fs.chmod(binaryPath, 0o755); } catch { /* best effort */ }
-  }
+  const binaryPath = await runnableGltfpackPath();
 
   const id = randomUUID();
   const inputPath = path.join(os.tmpdir(), `meshopt-${id}-in.glb`);

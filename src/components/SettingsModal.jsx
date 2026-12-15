@@ -125,6 +125,64 @@ function GpuPicker({ label, value, onChange, enabled = true }) {
   )
 }
 
+// Desktop-only: optional startup flags for the managed ComfyUI, passed on the
+// command line when the app launches it (comfyLaunchOptionArgs in comfysetup.cjs).
+// Hidden for a ComfyUI the app doesn't launch, like GpuPicker. Docs:
+// https://docs.comfy.org/development/comfyui-server/startup-flags
+const COMFY_FAST_OPTIONS = [
+  { value: 'fp16_accumulation', label: 'Enable FP16 Accumulation' },
+  { value: 'fp8_matrix_mult', label: 'Enable FP8 Matrix Mult' },
+  { value: 'cublas_ops', label: 'Enable cuBLAS Ops' },
+  { value: 'autotune', label: 'Enable Autotune' },
+]
+
+function ComfyLaunchOptions({ attention, fast, onAttentionChange, onFastChange, enabled }) {
+  const bridge = typeof window !== 'undefined' ? window.genStudioServices : null
+  if (!bridge?.isDesktop || !enabled) return null
+
+  const selected = Array.isArray(fast) ? fast : []
+  const toggleFast = (value, on) => {
+    const next = on ? [...selected, value] : selected.filter(v => v !== value)
+    // Keep the canonical order so the saved list (and the flag) doesn't depend on click order.
+    onFastChange(COMFY_FAST_OPTIONS.map(o => o.value).filter(v => next.includes(v)))
+  }
+  const fastFlag = !selected.length
+    ? null
+    : selected.length === COMFY_FAST_OPTIONS.length ? '--fast' : `--fast ${selected.join(' ')}`
+
+  return (
+    <div className="settings-input-group" style={{ marginTop: '10px' }}>
+      <label className="settings-label">Attention</label>
+      <select
+        className="settings-input"
+        value={attention === 'ck' ? 'ck' : 'flash'}
+        onChange={e => onAttentionChange(e.target.value)}
+      >
+        <option value="flash">Use FlashAttention (--use-flash-attention)</option>
+        <option value="ck">Use Comfy Kitchen Attention (--use-ck-attention)</option>
+      </select>
+
+      <label className="settings-label" style={{ marginTop: '10px' }}>Performance</label>
+      {COMFY_FAST_OPTIONS.map(o => (
+        <label key={o.value} style={{ display: 'flex', alignItems: 'center', gap: '0.5em', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={selected.includes(o.value)}
+            onChange={e => toggleFast(o.value, e.target.checked)}
+          />
+          <span>{o.label} <code>{o.value}</code></span>
+        </label>
+      ))}
+      <p className="settings-helper-text">
+        {fastFlag ? <>Starts ComfyUI with <code>{fastFlag}</code>. </> : null}
+        Performance options are experimental in ComfyUI and can lower quality or crash it — turn
+        them off again if generations fail. Takes effect the next time ComfyUI starts — stop and
+        start it below after saving.
+      </p>
+    </div>
+  )
+}
+
 // Turn an update plan from the main process into the short list of lines a user
 // can actually act on. Deliberately concrete about names and counts: "an update is
 // available" tells nobody whether it's a 50 MB node pack or a 3 GB PyTorch swap.
@@ -1353,6 +1411,13 @@ export default function SettingsModal({ onClose, initialTab = 'apis' }) {
                   enabled={comfyManaged}
                   value={localSettings?.apis?.comfyui?.gpu}
                   onChange={v => setApiField('comfyui', 'gpu', v)}
+                />
+                <ComfyLaunchOptions
+                  enabled={comfyManaged}
+                  attention={localSettings?.apis?.comfyui?.attention}
+                  fast={localSettings?.apis?.comfyui?.fast}
+                  onAttentionChange={v => setApiField('comfyui', 'attention', v)}
+                  onFastChange={v => setApiField('comfyui', 'fast', v)}
                 />
                 <ServiceControl name="comfyui" />
                 <AutoStartToggle
