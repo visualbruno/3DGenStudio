@@ -26,7 +26,6 @@ from diffusers.models.modeling_utils import ModelMixin
 from diffusers.models.normalization import (
     AdaLayerNormContinuous,
     FP32LayerNorm,
-    LayerNorm,
 )
 from diffusers.utils import (
     USE_PEFT_BACKEND,
@@ -37,6 +36,8 @@ from diffusers.utils import (
 )
 from diffusers.utils.torch_utils import maybe_allow_in_graph
 from torch import nn
+# diffusers used to re-export this; newer releases (0.43) no longer do.
+from torch.nn import LayerNorm
 
 from ..attention_processor import FusedTripo2AttnProcessor2_0, Tripo2AttnProcessor2_0
 from .modeling_outputs import Transformer1DModelOutput

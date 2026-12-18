@@ -6,12 +6,62 @@
 // right after the tool messages as a user message with image parts - for
 // models that can see (setting `images`); a text-only local model gets the
 // numbers alone, which the tools are written to make sufficient.
+import { postJson } from '../postJson.js';
 
 function cleanSchema(schema) {
   if (!schema || typeof schema !== 'object') return { type: 'object', properties: {} };
   const rest = { ...schema };
   delete rest.$schema;
   return rest;
+}
+
+// Puts a streamed reply back together: the same message a reply that is not
+// streamed carries, with the text sent on as it arrives.
+function replyCollector(onText) {
+  const message = { role: 'assistant', content: '' };
+  const calls = [];
+  const out = { message, finished: false, usage: null, model: '' };
+  const addCall = (part) => {
+    // Pieces of a call share its index. Some servers leave the index out or
+    // send 0 for every call, so a new id also starts a new call.
+    const last = calls[calls.length - 1];
+    let call = part.index == null ? last : calls.findLast(c => c.index === part.index);
+    if (!call || (part.id && call.id && part.id !== call.id)) {
+      call = { index: part.index ?? calls.length, id: '', name: '', arguments: '' };
+      calls.push(call);
+    }
+    if (part.id) call.id = part.id;
+    if (part.function?.name) call.name = part.function.name;
+    const args = part.function?.arguments;
+    if (args) call.arguments += typeof args === 'string' ? args : JSON.stringify(args);
+  };
+  out.onEvent = (event) => {
+    if (event?.error) throw new Error(`The AI server stopped with an error: ${event.error.message || JSON.stringify(event.error).slice(0, 300)}`);
+    if (event?.model) out.model = event.model;
+    if (event?.usage) out.usage = event.usage;
+    const choice = event?.choices?.[0];
+    if (!choice) return;
+    const delta = choice.delta || {};
+    if (delta.content) { message.content += delta.content; onText(delta.content); }
+    // The thinking goes back to the model with its message, under the name the
+    // server gave it (as it does when the reply is not streamed).
+    for (const key of ['reasoning_content', 'reasoning']) {
+      if (typeof delta[key] === 'string' && delta[key]) message[key] = (message[key] || '') + delta[key];
+    }
+    for (const part of delta.tool_calls || []) addCall(part);
+    if (choice.finish_reason) out.finished = true;
+  };
+  out.finish = () => {
+    if (calls.length) {
+      message.tool_calls = calls.map((c, i) => ({
+        id: c.id || `call_${Date.now().toString(36)}_${i}`,
+        type: 'function',
+        function: { name: c.name, arguments: c.arguments }
+      }));
+    }
+    return message;
+  };
+  return out;
 }
 
 export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, session, history, userText, emit, signal, images = true, maxTurns = 40 }) {
@@ -28,24 +78,48 @@ export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, s
   // Reasoning effort only for models that take it: a model that refuses the
   // field is asked again without it, once per run.
   let reasoningEffort = effort || '';
+  // Streamed, so that a slow model is never silent for long: servers and
+  // gateways in front of one (Strata's, for example) give up on a reply that
+  // takes more than 5 minutes to start. A server that refuses to stream is
+  // asked again without it.
+  let stream = true;
+  let streamUsage = true;
   for (let turn = 0; turn < maxTurns; turn += 1) {
     if (signal.aborted) break;
+    const reply = replyCollector(delta => emit({ type: 'text', delta }));
     let res;
     try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-        body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) }),
-        signal
-      });
+      res = await postJson(
+        url,
+        {
+          model,
+          messages,
+          tools,
+          tool_choice: 'auto',
+          ...(stream ? { stream: true, ...(streamUsage ? { stream_options: { include_usage: true } } : {}) } : {}),
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
+        },
+        { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal, onEvent: reply.onEvent }
+      );
     } catch (err) {
       if (signal.aborted) break;
-      throw new Error(`Could not reach ${url}: ${err.message}`);
+      throw err;
     }
-    const body = await res.json().catch(() => ({}));
+    let { body } = res;
+    if (res.streamed) {
+      // A server that fails half-way may just end the stream.
+      if (!reply.finished && !res.done) throw new Error(`${url} ended the reply before it was complete. Check the AI server's log.`);
+      body = { choices: [{ message: reply.finish() }], usage: reply.usage, model: reply.model };
+    }
     if (!res.ok && res.status === 400 && reasoningEffort && /reasoning[_ ]effort/i.test(JSON.stringify(body))) {
       emit({ type: 'note', text: `${model} does not take an effort level - continuing without it.` });
       reasoningEffort = '';
+      turn -= 1;
+      continue;
+    }
+    if (!res.ok && [400, 422].includes(res.status) && stream && /stream/i.test(JSON.stringify(body))) {
+      if (streamUsage && /stream_options|include_usage/i.test(JSON.stringify(body))) streamUsage = false;
+      else stream = false;
       turn -= 1;
       continue;
     }
@@ -58,7 +132,7 @@ export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, s
     const choice = body.choices?.[0];
     const msg = choice?.message || { role: 'assistant', content: '' };
     messages.push(msg);
-    if (msg.content) emit({ type: 'text', delta: msg.content });
+    if (msg.content && !res.streamed) emit({ type: 'text', delta: msg.content });
     emit({ type: 'turn_end' });
     if (body.usage) emit({ type: 'usage', inputTokens: body.usage.prompt_tokens, outputTokens: body.usage.completion_tokens, model: body.model || model });
 

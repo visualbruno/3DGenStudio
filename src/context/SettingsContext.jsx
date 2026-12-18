@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { SettingsContext } from './SettingsContext.shared'
 import { API_BASE } from '../config'
 
+const BACKEND_RETRY_MS = 1000
 const DEFAULT_CUSTOM_API_TYPE = 'image-generation'
 
 function normalizeCustomApiType(type) {
@@ -165,25 +166,42 @@ export function SettingsProvider({ children }) {
       custom: []
     }
   })
+  // True until the backend's real settings have arrived. A failed request must
+  // NOT clear it: the placeholder above says initialSetupComplete: false, so
+  // treating it as loaded reopens the setup wizard on an existing install, and
+  // closing that wizard saves the placeholder over the user's API keys and paths.
   const [loading, setLoading] = useState(true)
 
+  // Resolves to false only when the backend could not be reached at all.
   const fetchSettings = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/settings`)
       if (res.ok) {
         const data = await res.json()
         setSettings(normalizeSettings(data))
+        setLoading(false)
       }
+      return true
     } catch (err) {
       console.error('Failed to fetch settings:', err)
-    } finally {
-      setLoading(false)
+      return false
     }
   }, [])
 
+  // The browser can be open before the backend is listening (run.bat starts
+  // both at once), so keep asking until something answers.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is only set once the request resolves (the rule does not follow the await)
-    fetchSettings()
+    let cancelled = false
+    let timer = null
+    const load = async () => {
+      const reached = await fetchSettings()
+      if (!reached && !cancelled) timer = setTimeout(load, BACKEND_RETRY_MS)
+    }
+    load()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [fetchSettings])
 
   const updateSettings = async (newSettings) => {

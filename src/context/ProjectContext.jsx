@@ -5,6 +5,8 @@ import { useRemote } from './RemoteContext.shared'
 
 const ProjectContext = createContext(null)
 
+const BACKEND_RETRY_MS = 1000
+
 // A workflow the user stopped. Flagged so callers can tell it apart from a
 // failure and put their card/node back to idle instead of showing an error.
 export function createWorkflowCancelledError(message = 'Workflow cancelled') {
@@ -117,6 +119,7 @@ export function ProjectProvider({ children }) {
     }
   }, [])
 
+  // Resolves to false only when the backend could not be reached at all.
   const fetchProjects = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/projects`)
@@ -133,21 +136,35 @@ export function ProjectProvider({ children }) {
         // Lets the banner under the header say which of "signed out" or "server
         // unreachable" happened, instead of the page simply being empty.
         reportRequestFailure?.(res.status)
-        return
+        return true
       }
 
       const data = await res.json()
       setProjects(Array.isArray(data) ? data : [])
+      return true
     } catch (err) {
       console.error('Failed to fetch projects:', err)
+      return false
     } finally {
       setLoading(false)
     }
   }, [reportRequestFailure])
 
+  // The browser can be open before the backend is listening (run.bat starts
+  // both at once). Asking only once then showed an empty Projects page, which
+  // reads as lost work, so keep asking until something answers.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is only set once the request resolves (the rule does not follow the await)
-    fetchProjects()
+    let cancelled = false
+    let timer = null
+    const load = async () => {
+      const reached = await fetchProjects()
+      if (!reached && !cancelled) timer = setTimeout(load, BACKEND_RETRY_MS)
+    }
+    load()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [fetchProjects])
 
   // App-level event stream: the backend publishes `externalMutation` events

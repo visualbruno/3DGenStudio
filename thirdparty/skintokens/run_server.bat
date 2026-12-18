@@ -31,6 +31,7 @@ if not exist ".venv\Scripts\python.exe" (
   python -c "import fastapi, uvicorn, multipart" 2>nul || "%UV%" pip install fastapi uvicorn python-multipart
 )
 
+call :ensure_model
 python rig_server.py
 goto :eof
 
@@ -107,17 +108,26 @@ if defined RIGTOOLS_SKIP_FLASH (
   )
 )
 
-:: --- model checkpoints ------------------------------------------------------
-echo.
-if defined RIGTOOLS_SKIP_MODEL (
-  echo RIGTOOLS_SKIP_MODEL set -- skipping checkpoint download.
-) else (
-  echo Downloading model checkpoints ^(large; first run only^)...
-  python download.py --model || echo [warn] model download failed; run "python download.py --model" manually before rigging.
-)
-
 echo.
 echo Setup complete.
+exit /b 0
+
+
+:: Checked on every start, not only when the venv is created: a download that
+:: failed or was interrupted once would otherwise never be retried, leaving a
+:: server that starts normally and then fails every rig.
+:ensure_model
+if defined RIGTOOLS_SKIP_MODEL (
+  echo RIGTOOLS_SKIP_MODEL set -- skipping checkpoint download.
+  exit /b 0
+)
+set "NEED_MODEL="
+if not exist "experiments\skin_vae_2_10_32768\last.ckpt" set "NEED_MODEL=1"
+if not exist "experiments\articulation_xl_quantization_256_token_4\grpo_1400.ckpt" set "NEED_MODEL=1"
+if not exist "models\Qwen3-0.6B\config.json" set "NEED_MODEL=1"
+if not defined NEED_MODEL exit /b 0
+echo Downloading model checkpoints ^(about 1.6 GB; first run only^)...
+python download.py --model || echo [warn] model download failed; it will be retried on the next start.
 exit /b 0
 
 

@@ -3,7 +3,8 @@ from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import torch
 import torch.nn as nn
-from diffusers.models.normalization import LayerNorm
+# diffusers used to re-export this; newer releases (0.43) no longer do.
+from torch.nn import LayerNorm
 from diffusers.utils import logging
 from einops import repeat
 import math

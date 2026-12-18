@@ -31,8 +31,18 @@ start "3DGenStudio Kimodo" /min cmd /c "cd /d "%~dp0thirdparty\kimodo" && run_se
 :: capture peaks around 10 GB of VRAM.
 start "3DGenStudio MoCap" /min cmd /c "cd /d "%~dp0thirdparty\mocapanything" && run_server.bat > mocap-server.log 2>&1"
 
-:: Wait a few seconds to let Vite + the backend spin up
-timeout /t 3 /nobreak >nul
+:: Wait until the backend (3001) and Vite (5173) actually answer, instead of a
+:: fixed delay: with every service starting at once they can need far longer than
+:: a few seconds. Gives up after about a minute and opens the browser anyway.
+echo Waiting for 3D Gen Studio to start...
+set /a TRIES=0
+:wait_ready
+curl.exe -s -f -o nul -m 2 http://localhost:3001/api/health && curl.exe -s -f -o nul -m 2 http://localhost:5173/ && goto ready
+set /a TRIES+=1
+if %TRIES% geq 60 goto ready
+timeout /t 1 /nobreak >nul
+goto wait_ready
+:ready
 
 :: Open the frontend in the default browser
 start http://localhost:5173

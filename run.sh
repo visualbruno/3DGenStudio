@@ -22,8 +22,17 @@ echo "Starting SkinTokens rigging service -> thirdparty/skintokens/rig-server.lo
 echo "Starting MoCapAnything video-to-motion service -> thirdparty/mocapanything/mocap-server.log"
 ( cd thirdparty/mocapanything && bash run_server.sh > mocap-server.log 2>&1 ) &
 
-# Give Vite + the backend a moment to come up.
-sleep 3
+# Wait until the backend (3001) and Vite (5173) actually answer, for about a
+# minute at most; a fixed delay is too short when every service starts at once.
+if command -v curl >/dev/null 2>&1; then
+  for _ in $(seq 60); do
+    curl -sf -o /dev/null -m 2 http://localhost:3001/api/health \
+      && curl -sf -o /dev/null -m 2 http://localhost:5173/ && break
+    sleep 1
+  done
+else
+  sleep 10
+fi
 
 URL="http://localhost:5173"
 if command -v xdg-open >/dev/null 2>&1; then

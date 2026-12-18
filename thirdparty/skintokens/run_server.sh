@@ -115,19 +115,23 @@ if [ ! -x ".venv/bin/python" ]; then
   fi
 
   echo
-  if [ -n "${RIGTOOLS_SKIP_MODEL:-}" ]; then
-    echo "RIGTOOLS_SKIP_MODEL set -- skipping checkpoint download."
-  else
-    echo "Downloading model checkpoints (large; first run only)..."
-    python download.py --model || echo "[warn] model download failed; run 'python download.py --model' manually before rigging."
-  fi
-
-  echo
   echo "Setup complete."
 else
   # shellcheck disable=SC1091
   source .venv/bin/activate
   python -c "import fastapi, uvicorn, multipart" 2>/dev/null || "$UV" pip install fastapi uvicorn python-multipart
+fi
+
+# Checked on every start, not only when the venv is created: a download that
+# failed or was interrupted once would otherwise never be retried, leaving a
+# server that starts normally and then fails every rig.
+if [ -n "${RIGTOOLS_SKIP_MODEL:-}" ]; then
+  echo "RIGTOOLS_SKIP_MODEL set -- skipping checkpoint download."
+elif [ ! -f experiments/skin_vae_2_10_32768/last.ckpt ] \
+  || [ ! -f experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt ] \
+  || [ ! -f models/Qwen3-0.6B/config.json ]; then
+  echo "Downloading model checkpoints (about 1.6 GB; first run only)..."
+  python download.py --model || echo "[warn] model download failed; it will be retried on the next start."
 fi
 
 python rig_server.py

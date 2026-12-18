@@ -5,7 +5,9 @@
     },
     "class_type": "LoadImage",
     "_meta": {
-      "title": "Load Image"
+      "title": "Load Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
     }
   },
   "2": {
@@ -16,13 +18,15 @@
       "resize_type.crop": "center",
       "scale_method": "area",
       "input": [
-        "1",
+        "5",
         0
       ]
     },
     "class_type": "ResizeImageMaskNode",
     "_meta": {
-      "title": "Resize Image/Mask"
+      "title": "Resize Image/Mask",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
     }
   },
   "3": {
@@ -34,7 +38,95 @@
     },
     "class_type": "PreviewImage",
     "_meta": {
-      "title": "Preview Image"
+      "title": "Preview Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
+    }
+  },
+  "4": {
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "class_type": "InvertMask",
+    "_meta": {
+      "title": "Invert Mask",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
+    }
+  },
+  "5": {
+    "inputs": {
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "destination": [
+        "6",
+        0
+      ],
+      "source": [
+        "1",
+        0
+      ],
+      "mask": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "ImageCompositeMasked",
+    "_meta": {
+      "title": "Image Composite Masked",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
+    }
+  },
+  "6": {
+    "inputs": {
+      "mask": [
+        "7",
+        0
+      ]
+    },
+    "class_type": "MaskToImage",
+    "_meta": {
+      "title": "Convert Mask to Image",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
+    }
+  },
+  "7": {
+    "inputs": {
+      "value": 0.1,
+      "width": [
+        "8",
+        0
+      ],
+      "height": [
+        "8",
+        1
+      ]
+    },
+    "class_type": "SolidMask",
+    "_meta": {
+      "title": "Create Solid Mask",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
+    }
+  },
+  "8": {
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "GetImageSize",
+    "_meta": {
+      "title": "Get Image Size",
+      "cnr_id": "comfy-core",
+      "ver": "0.49.0"
     }
   }
 }
