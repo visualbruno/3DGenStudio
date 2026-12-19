@@ -29,6 +29,8 @@ import { MATERIALS, MATERIAL_NAMES } from './materials.js';
 import { bevelCorners, bevelExtrusion } from './bevel.js';
 import { cells3, fbm3, ridged3 } from './noise.js';
 import { Worker } from 'node:worker_threads';
+import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 // ---- field types ------------------------------------------------------------
 
@@ -113,15 +115,20 @@ const PATH_PLACE = {
 // ---- shape values -------------------------------------------------------------
 
 // `pieces` (optional): differently coloured sub-parts of one shape - an eye's
-// white, iris, pupil and lids. The shape's solids hold all of them (other ops
-// see one shape); as an output it becomes one part per piece. Placement,
-// copies, mirror and group keep the pieces; booleans and blends merge them.
+// white, iris, pupil and lids, a script's objects. The shape's solids (and
+// surfaces) hold all of them (other ops see one shape); as an output it
+// becomes one part per piece. Placement, copies, mirror and group keep the
+// pieces; booleans and blends merge them. A piece: {suffix, solids,
+// surfaces?, color, material? ({material, name}, or null = plain),
+// roughness?, metallic?, object?}.
 export function shapeOf(solids = [], surfaces = [], field = null, pieces = null) {
   return { kind: 'shape', solids: solids.filter(Boolean), surfaces: surfaces.filter(Boolean), field, pieces: pieces && pieces.length ? pieces : null };
 }
 
 const piecesOf = shapes => shapes.flatMap(sh => sh.pieces || []);
-const mapPieces = (shape, fn) => (shape.pieces ? shape.pieces.map(pc => ({ ...pc, solids: pc.solids.map(fn) })) : null);
+const mapPieces = (shape, fn, surfaceFn) => (shape.pieces
+  ? shape.pieces.map(pc => ({ ...pc, solids: pc.solids.map(fn), ...(pc.surfaces ? { surfaces: pc.surfaces.map(surfaceFn) } : {}) }))
+  : null);
 
 // A shape may carry an exact distance FIELD (sdf.js) next to its mesh:
 // primitives make one, and placement, mirror, copies and unions keep it. blend
@@ -146,7 +153,7 @@ function transformSurface(surface, m) {
 
 export function transformShape(shape, m) {
   if (isIdentity(m)) return shape;
-  return shapeOf(shape.solids.map(s => s.transform(m)), shape.surfaces.map(s => transformSurface(s, m)), shape.field ? sdfTransform(shape.field, m) : null, mapPieces(shape, s => s.transform(m)));
+  return shapeOf(shape.solids.map(s => s.transform(m)), shape.surfaces.map(s => transformSurface(s, m)), shape.field ? sdfTransform(shape.field, m) : null, mapPieces(shape, s => s.transform(m), s => transformSurface(s, m)));
 }
 
 function unionSolids(k, solids) {
@@ -309,6 +316,7 @@ export const FAMILIES = [
   { id: 'deform', title: 'Deform, surface detail', blurb: 'Bend, twist, taper and smooth a shape; round_edges and displace add surface detail (see DETAIL).' },
   { id: 'organic', title: 'Organic', blurb: 'Creatures, characters, cloth: blend melts shapes into one smooth body like clay; loft skins a stack of cross-sections (torsos, sleeves, robes, boots).' },
   { id: 'character', title: 'Characters', blurb: 'Detail for creatures and characters: sculpt draws brush strokes on a surface (faces, folds, creases); hand, eye and hair build those parts whole from a few settings - never a sphere for a hand.' },
+  { id: 'script', title: 'Blender scripts', blurb: 'Blender Python for what the other ops cannot make: smooth subdivided forms, modifiers (array, curve, solidify, screw), curves with depth, long procedural repeats. Each mesh object the script leaves becomes a part (see SCRIPT). Only when the user allowed scripts in Settings.' },
   { id: 'look', title: 'Look', blurb: 'How the model is lit and presented in render_shot, the lit views and the Workspace viewer. Builds no geometry.' },
   { id: 'material', title: 'Materials', blurb: `What each part is made of: textures (colour, roughness, metalness, relief) that tile at a real-world size. A shape takes "material": a preset name, or the id of a material op that changes a preset. Presets: ${MATERIAL_NAMES.join(', ')}. Builds no geometry.` }
 ];
@@ -886,7 +894,7 @@ op('mirror', {
     const t = [0, 0, 0];
     t['xyz'.indexOf(a.axis)] = 2 * a.offset;
     const m = multiply(translation(t), [s[0], 0, 0, 0, 0, s[1], 0, 0, 0, 0, s[2], 0, 0, 0, 0, 1]);
-    const mirrored = shapeOf(a.of.solids.map(x => x.mirror(AXES[a.axis]).translate(t)), a.of.surfaces.map(x => transformSurface(x, m)), a.of.field ? sdfTransform(a.of.field, m) : null, mapPieces(a.of, x => x.mirror(AXES[a.axis]).translate(t)));
+    const mirrored = shapeOf(a.of.solids.map(x => x.mirror(AXES[a.axis]).translate(t)), a.of.surfaces.map(x => transformSurface(x, m)), a.of.field ? sdfTransform(a.of.field, m) : null, mapPieces(a.of, x => x.mirror(AXES[a.axis]).translate(t), x => transformSurface(x, m)));
     if (!a.keep) return mirrored;
     return shapeOf([unionSolids(k, [...solidsOf(a.of), ...solidsOf(mirrored)])], [...a.of.surfaces, ...mirrored.surfaces], fieldOf([a.of, mirrored]), piecesOf([a.of, mirrored]));
   }
@@ -1832,6 +1840,170 @@ op('material', {
   },
   build(a) {
     return { kind: 'material', settings: a };
+  }
+});
+
+// -- Blender scripts --
+// The script op's Blender runs go through the backend (modeling/scriptRoute.js:
+// the user's setting, loopback, approval, the disk cache); the MCP layer hands
+// the way there in with setScriptRunner. Results are also kept here, so a
+// model_ops call that does not touch a script does not ask for it again.
+let scriptRunner = null;
+/** ({code, params, paramNames, inputs}) => the worker's result ({ok, groups, log...} or {ok: false, error, line, log}). */
+export function setScriptRunner(fn) {
+  scriptRunner = typeof fn === 'function' ? fn : null;
+}
+const SCRIPT_RESULTS = new Map();
+const SCRIPT_RESULTS_MAX = 12;
+const scriptPieceName = name => String(name || 'object').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'object';
+
+/** The params a script mentions (P["W"], P.W): only those key its result. */
+function scriptParams(code, params) {
+  const out = {};
+  for (const [name, value] of Object.entries(params || {}).sort(([a], [b]) => a.localeCompare(b))) {
+    if (new RegExp(`(^|[^A-Za-z0-9_])${name.replace(/[^A-Za-z0-9_]/g, '\\$&')}($|[^A-Za-z0-9_])`).test(code)) out[name] = value;
+  }
+  return out;
+}
+
+const b64 = typed => Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength).toString('base64');
+
+/**
+ * A shape sent into a script's scene (its `inputs`): one welded mesh - our
+ * solids share their vertices, and subdivision would tear a split mesh - with
+ * the name of its material, so an object that keeps it comes back with it.
+ */
+function scriptInput(name, shape, look) {
+  const meshes = [...solidsOf(shape).map(solidArrays), ...(shape.surfaces || [])];
+  let nv = 0, ni = 0;
+  for (const m of meshes) { nv += m.positions.length; ni += m.indices.length; }
+  if (!ni) throw new Error(`input "${name}" is empty`);
+  const positions = new Float32Array(nv);
+  const indices = new Uint32Array(ni);
+  let vo = 0, io = 0;
+  for (const m of meshes) {
+    positions.set(m.positions, vo);
+    for (let i = 0; i < m.indices.length; i += 1) indices[io + i] = m.indices[i] + vo / 3;
+    vo += m.positions.length;
+    io += m.indices.length;
+  }
+  const material = look && (look.material || look.color)
+    ? { name: look.material?.name || null, color: look.color || null, roughness: look.roughness ?? null, metallic: look.metallic ?? null }
+    : null;
+  return { name, positions_b64: b64(positions), indices_b64: b64(indices), material };
+}
+
+async function scriptResult(code, params, paramNames, inputs = []) {
+  const key = crypto.createHash('sha256').update(JSON.stringify([code, params, inputs])).digest('hex');
+  const hit = SCRIPT_RESULTS.get(key);
+  if (hit) {
+    SCRIPT_RESULTS.delete(key);
+    SCRIPT_RESULTS.set(key, hit);
+    return hit;
+  }
+  if (!scriptRunner) throw new Error('Blender scripts are not available here');
+  const result = await scriptRunner({ code, params, paramNames, inputs });
+  if (result?.ok) {
+    result.decoded = (result.groups || []).map((g) => {
+      const pos = Buffer.from(g.positions_b64 || '', 'base64');
+      const ind = Buffer.from(g.indices_b64 || '', 'base64');
+      // Copies: a Buffer's offset into its pool need not be 4-byte aligned.
+      const positions = Float64Array.from(new Float32Array(pos.buffer.slice(pos.byteOffset, pos.byteOffset + pos.byteLength)));
+      const indices = new Uint32Array(ind.buffer.slice(ind.byteOffset, ind.byteOffset + ind.byteLength));
+      return { ...g, positions, indices, positions_b64: undefined, indices_b64: undefined };
+    });
+    result.groups = undefined;
+  }
+  // Only successes are kept here. A failure may depend on what this process
+  // cannot see (the user's triangle limit, a later setting): the backend
+  // remembers failures by all of it and answers again from its disk cache.
+  if (result?.ok) {
+    SCRIPT_RESULTS.set(key, result);
+    if (SCRIPT_RESULTS.size > SCRIPT_RESULTS_MAX) SCRIPT_RESULTS.delete(SCRIPT_RESULTS.keys().next().value);
+  }
+  return result;
+}
+
+op('script', {
+  family: 'script', makes: 'shape', place: true,
+  summary: 'run Blender Python (bpy) in an empty scene; every visible mesh object it leaves (modifiers applied, curves with depth meshed) becomes one part, named <op id>_<object name>, coloured by its material',
+  fields: {
+    code: req('string', 'the Python code. Blender axes: Z is UP, the front faces -Y (converted to this model\'s axes). The model\'s params are P["NAME"]. Objects named "_..." and hidden ones are helpers, not parts. Material named after a preset or a material op = that textured material; any other = its colour, roughness, metalness'),
+    inputs: opt('refs', null, 'shape ids put in the scene FIRST, as objects named after their ids with their material (bpy.data.objects["body"]): subdivide them, add modifiers, edit them with bmesh. They are used up: what the script leaves visible becomes the parts', { kinds: ['shape'] }),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  async build(a, k, ctx) {
+    const code = String(a.code || '');
+    if (!code.trim()) throw new Error('code is empty');
+    const inputs = (a.inputs || []).map((shape, i) => {
+      const id = ctx.refName('inputs', i);
+      return scriptInput(id, shape, ctx.lookOf(id));
+    });
+    const result = await scriptResult(code, scriptParams(code, ctx.params), Object.keys(ctx.params || {}), inputs);
+    if (!result?.ok) {
+      if (result?.log) ctx.note({ log: result.log });
+      throw new Error(`the script failed: ${result?.error || 'no result'}`);
+    }
+    const pieces = [];
+    const objects = [];
+    const used = new Set();
+    for (const g of result.decoded) {
+      let suffix = scriptPieceName(g.name);
+      for (let i = 2; used.has(suffix); i += 1) suffix = `${scriptPieceName(g.name)}_${i}`;
+      used.add(suffix);
+      let solid = null;
+      try {
+        solid = solidFromTriangles(k, g.positions, g.indices, `object "${g.name}"`);
+      } catch {
+        solid = null;
+      }
+      const piece = { suffix, object: g.object, solids: solid ? [solid] : [], surfaces: solid ? [] : [{ positions: g.positions, indices: g.indices }], color: null };
+      let materialName = null;
+      if (g.material) {
+        const known = ctx.material(g.material.name);
+        if (known) {
+          piece.material = known;
+          materialName = known.name;
+        } else {
+          piece.material = null;
+          piece.color = g.material.color;
+          piece.roughness = g.material.roughness;
+          piece.metallic = g.material.metallic;
+          materialName = `${g.material.name} (plain)`;
+        }
+      }
+      pieces.push(piece);
+      objects.push({ object: suffix, triangles: g.triangles, ...(solid ? {} : { open: true }), ...(materialName ? { material: materialName } : {}) });
+    }
+    if (!pieces.length) throw new Error('the script left no visible mesh object in the scene (helpers start with "_"; hidden objects are skipped)');
+    ctx.note({ objects, ...(result.log ? { log: result.log } : {}), ...(result.seconds ? { script_seconds: result.seconds } : {}) });
+    const open = objects.filter(o => o.open).map(o => o.object);
+    if (open.length) ctx.warn(`not closed, kept as open surfaces (no booleans): ${open.join(', ')}`);
+    return shapeOf(pieces.flatMap(p => p.solids), pieces.flatMap(p => p.surfaces), null, pieces);
+  }
+});
+
+op('piece', {
+  family: 'script', makes: 'shape', place: true,
+  summary: 'take one object out of a script (or one coloured piece of an eye) as a shape of its own, to cut with it, mirror it or copy it. The source keeps its other objects as parts. Without material or color here, the object keeps its own',
+  fields: {
+    of: req('ref', 'shape id (a script op)', { kinds: ['shape'] }),
+    object: req('string', 'the object name, as the script op\'s report lists it'),
+    ...PLACE_FIELDS, ...LOOK_FIELDS
+  },
+  build(a, k, ctx) {
+    const pieces = a.of.pieces || [];
+    const want = String(a.object || '');
+    const found = pieces.filter(pc => pc.suffix === want || pc.object === want || pc.suffix === scriptPieceName(want));
+    if (!found.length) {
+      const names = [...new Set(pieces.map(pc => pc.suffix))];
+      throw new Error(`"${ctx.refName('of')}" has no object "${want}" (${names.length ? `it has: ${names.join(', ')}` : 'it has no named objects'})`);
+    }
+    ctx.note({ taken: { from: ctx.refName('of'), suffixes: [...new Set(found.map(pc => pc.suffix))] } });
+    const solids = found.flatMap(pc => pc.solids);
+    const surfaces = found.flatMap(pc => pc.surfaces || []);
+    if (a.material || a.color) return shapeOf(solids, surfaces);
+    return shapeOf(solids, surfaces, null, found);
   }
 });
 

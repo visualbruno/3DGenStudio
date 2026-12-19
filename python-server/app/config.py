@@ -51,6 +51,10 @@ THUMBNAIL_TIMEOUT_S: int = _env_int("MESHTOOLS_THUMBNAIL_TIMEOUT", 180)
 # path-traced shots; seconds on a GPU, a minute or more on the CPU.
 BEAUTY_TIMEOUT_S: int = _env_int("MESHTOOLS_BEAUTY_TIMEOUT", 300)
 
+# Blender scripts of "Model with AI" (the `script` op): the AI's own bpy code,
+# one run at a time. Heavy geometry-node or modifier scripts take minutes.
+SCRIPT_TIMEOUT_S: int = _env_int("MESHTOOLS_SCRIPT_TIMEOUT", 300)
+
 # High-to-low texture bake (headless Blender subprocess). The most generous of
 # the three: a Cycles selected-to-active bake casts rays from every texel of the
 # target atlas against the full-resolution source mesh, so cost scales with

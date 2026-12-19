@@ -25,6 +25,7 @@
 // postArtifact (the MCP tools post them, tagged with the run id).
 import { randomUUID } from 'node:crypto';
 import { modelSystemPrompt, systemPrompt } from './prompt.js';
+import { scriptTriangleLimit } from '../modeling/scriptRoute.js';
 import { agentGroups, openToolSession, interpretToolResult, summarizeToolResult } from './tools.js';
 import { findCli } from './executable.js';
 import { cleanEffort, cleanModel } from './models.js';
@@ -144,7 +145,10 @@ export async function runAgent({ settings, baseUrl, notifyMutation, projectId, a
   emit({ type: 'start', runId, conversationId, provider: providerId, model: model || 'default', effort: effort || 'default' });
 
   const brief = mode === 'model'
-    ? modelSystemPrompt({ projectId, draftId: currentDraft, references, name: modelName })
+    ? modelSystemPrompt({
+      projectId, draftId: currentDraft, references, name: modelName,
+      scripts: { allowed: agent.allowScripts === true, maxTriangles: scriptTriangleLimit(settings) }
+    })
     : systemPrompt({ projectId, assetId: currentAsset, assetName });
   const continuing = conversation.history.length || conversation.resumeId;
   let userText = message;

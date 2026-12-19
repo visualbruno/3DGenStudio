@@ -1853,6 +1853,27 @@ export default function SettingsModal({ onClose, initialTab = 'apis' }) {
 
                 <div className="settings-api-card">
                   <div className="settings-api-header">
+                    <div className="settings-api-icon"><span className="material-symbols-outlined" style={{ fontSize: '18px' }}>code_blocks</span></div>
+                    <span className="settings-api-name">Blender scripts (Model)</span>
+                  </div>
+                  <label className="settings-label" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input type="checkbox" checked={localSettings?.agent?.allowScripts === true} onChange={e => setAgentField('allowScripts', e.target.checked)} />
+                    Allow AI Blender scripts
+                  </label>
+                  <div className="settings-input-group" style={{ marginTop: '10px' }}>
+                    <label className="settings-label">Max triangles per script</label>
+                    <input type="number" min="10000" max="5000000" step="10000" className="settings-input" value={localSettings?.agent?.scriptMaxTriangles ?? 300000} onChange={e => setAgentField('scriptMaxTriangles', e.target.value === '' ? '' : Math.round(Number(e.target.value)))} />
+                  </div>
+                  <p className="settings-hint" style={{ margin: '8px 0 0' }}>
+                    Lets the Model AI write Blender Python for shapes the other tools cannot make (smooth subdivided forms, modifiers, curves, long repeats).
+                    The code runs on this PC with your user's rights, through the Mesh Tools service, up to 5 minutes per script.
+                    A script that leaves more triangles than the limit fails and tells the AI to simplify (10,000 - 5,000,000).
+                    Only scripts the AI writes here run: one that comes inside a model from elsewhere waits for your OK.
+                  </p>
+                </div>
+
+                <div className="settings-api-card">
+                  <div className="settings-api-header">
                     <div className="settings-api-icon"><span className="material-symbols-outlined" style={{ fontSize: '18px' }}>terminal</span></div>
                     <span className="settings-api-name">Claude Code / Codex</span>
                   </div>

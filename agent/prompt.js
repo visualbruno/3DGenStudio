@@ -12,7 +12,18 @@ const VIEW_WORDS = {
 };
 
 /** "Model with AI": build a mesh from reference images with the modeling tools. */
-export function modelSystemPrompt({ projectId, draftId, references = [], name = '' }) {
+/**
+ * The scripts paragraph says what is TRUE on this install: an agent that does
+ * not know whether an op will be refused avoids it.
+ */
+function scriptsLine({ allowed = false, maxTriangles = 300000 } = {}) {
+  if (!allowed) {
+    return '- Blender scripts are OFF on this install: do not use the script op. When an object would clearly gain from one (very smooth organic or cartoon forms, long procedural repeats), say once, at the end, that the user can allow them in Settings > AI Agent.';
+  }
+  return `- Blender scripts are ON here (up to ${maxTriangles.toLocaleString('en-US')} triangles and 5 minutes per script): add "script" to the topics you read on the first turn, then decide where a script makes this model better (not for everything). SOFT ORGANIC AND CARTOON forms (chibi characters, mushrooms, plush toys, creatures, cushions, rounded products): block the masses out with simple low-poly ops (boxes, low-segment cylinders and spheres, unions), then send them to a script op with inputs and give them a Subdivision Surface (levels 2-3) - they come out smooth with clean, even curves. Do not subdivide a blend, a sculpt or another dense mesh: it is already smooth and only gets heavier. Scripts also do modifiers (array, screw, solidify, curve deform), curves with a bevel depth (cables, railings, wrought iron) and long procedural repeats. Simple hard parts (planks, legs, bolts, bevelled boxes) stay ops, and the hand, eye and hair ops stay the way to make those.`;
+}
+
+export function modelSystemPrompt({ projectId, draftId, references = [], name = '', scripts = {} }) {
   const refs = references.length
     ? references.map(r => `- asset ${r.assetId}: ${VIEW_WORDS[r.view] || r.view}`).join('\n')
     : '- none: model from the user\'s description';
@@ -27,7 +38,7 @@ export function modelSystemPrompt({ projectId, draftId, references = [], name = 
       : []),
     '',
     'How to work:',
-    '- First turn: view_references (look closely: proportions, the main masses, symmetry, holes, what is round and what is flat), then modeling_guide once for the vocabulary. Decide the real-world size (a chair seat is ~0.45 m high, a mug ~0.1 m) and write the key sizes as params. Give the model its name (model_ops name, e.g. "Wooden chair") in your first edit.',
+    '- First turn: view_references when there are references (look closely: proportions, the main masses, symmetry, holes, what is round and what is flat), then modeling_guide with no topic (the conventions and the index of topics), then in ONE more call the topics this model needs (e.g. "organic,character,material" for a character, "primitives,combine,material" for furniture) - ALWAYS, also with no references: the topics give every op\'s exact fields, so never guess a field name. Decide the real-world size (a chair seat is ~0.45 m high, a mug ~0.1 m) and write the key sizes as params. Give the model its name (model_ops name, e.g. "Wooden chair") in your first edit.',
     '- The model is a list of ops you send with model_ops; an op with an existing id REPLACES it. Several ops per call. Ids are short names of what they are (seat, leg, handle) - every op no other op uses becomes a PART with that name, so name and colour parts the way the object is really divided.',
     '- Block out the big masses first, then compare_to_reference and match the silhouettes and proportions (aim for a high match in every view) BEFORE adding detail. Then refine: profiles traced from the reference (polygon + extrude or lathe), cuts for holes and slots, mirror for symmetric parts, colours from the images.',
     '- Creatures, characters and clothing: follow the ORGANIC recipe (modeling_guide topic organic): the body is ONE blend of a loft torso, tube limbs and a head; clothing is hollow lofts over it; small details are separate parts. Separate primitives that only touch look like a mannequin.',
@@ -35,6 +46,7 @@ export function modelSystemPrompt({ projectId, draftId, references = [], name = 
     '- Use the character ops: hand for every hand (never a sphere or a capsule), eye for eyes, hair for hair, sculpt for face features, muscles and cloth folds. Read sculpt stroke coordinates and placements off the world grid printed on the compare and view tiles; do not guess them.',
     '- Give every part a MATERIAL (modeling_guide topic material): a preset such as oak, planks, brick, stone, brushed_steel, gold, leather, fabric, skin, or a material op when several parts share a changed one. The saved model is textured from them; a part without one is a flat colour.',
     '- Surface detail last (modeling_guide topic detail): a small bevel on the edges of man-made parts (box, cylinder, cone, extrude: bevel 0.002-0.01 m, bevel_segments 1 = chamfer, 3-4 = rounded) - razor-sharp edges look fake in a render; round_edges for a finished boolean part; displace for rock, bark, hammered metal and other rough surfaces.',
+    scriptsLine(scripts),
     '- When the shape matches, LOOK at it like the user will: render_shot (lit, textured, from real cameras: three_quarter, eye_level, low_hero...; mode clay for the forms alone) - modeling_guide topic look. Fix what the light shows: parts that do not separate, wrong materials or texture scales (bricks, boards and grain at their real size), faceted round parts, things floating or sinking. Add a look op that suits the object (sky preset, sun) so the user sees it in a good light. When the model is finished, or the user asks for a final image, render_shot quality "beauty" (path-traced in Blender, seconds) shows it at its best.',
     '- Read every report: a refused op says why (fix the field), a failed op names the problem, warnings say when a cut removed nothing. A part that should be attached must touch its neighbour (inspect_model lists contacts and floating parts). Stand the object on the ground (lowest point at y = 0).',
     '- save_model when the model is a real step forward - a finished block-out the user should see kept, the finished model, or a change the user asked for. Not after every edit: the draft keeps your work between turns and the user watches it live.',

@@ -18,14 +18,14 @@ export function createApiClient(baseUrl) {
     return data;
   }
 
-  async function apiJson(method, apiPath, { body, query } = {}) {
+  async function apiJson(method, apiPath, { body, query, headers } = {}) {
     const url = new URL(`${base}/api${apiPath}`);
     for (const [key, value] of Object.entries(query || {})) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
     const res = await fetch(url, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
     return parseJsonResponse(res, `${method} /api${apiPath} failed`);
@@ -96,9 +96,9 @@ export function createApiClient(baseUrl) {
   const apiFormSse = (apiPath, formData, onProgress) =>
     apiSse(apiPath, { body: formData }, onProgress);
 
-  const apiJsonSse = (apiPath, body, onProgress) =>
+  const apiJsonSse = (apiPath, body, onProgress, { headers } = {}) =>
     apiSse(apiPath, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(headers || {}) },
       body: JSON.stringify(body ?? {})
     }, onProgress);
 

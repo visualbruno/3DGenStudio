@@ -279,7 +279,19 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
         const ctx = {
           warn: msg => entry.warnings.push(msg),
           note: info => Object.assign(entry, info),
-          refName: (field, index = 0) => (Array.isArray(raw[field]) ? raw[field][index] : raw[field])
+          refName: (field, index = 0) => (Array.isArray(raw[field]) ? raw[field][index] : raw[field]),
+          params: doc.params,
+          // The appearance fields of an op that built (a script's inputs carry it in).
+          lookOf: id => (values.get(id)?.ok ? values.get(id).look || null : null),
+          // A material by name when there is one (a preset or a material op
+          // that built), else null - a script's own material names.
+          material: (name) => {
+            const id = typeof name === 'string' ? name.trim() : '';
+            if (!id) return null;
+            const known = values.get(id);
+            if ((known && known.op === 'material' && known.ok) || (!known && MATERIALS[id])) return findMaterial(id);
+            return null;
+          }
         };
         let value = spec.build(a, k, ctx);
         // A few ops (round_edges) work on a worker thread: their build is async.
@@ -336,22 +348,35 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
     // Parts: shapes nothing else uses, unless `output` says otherwise. Only
     // ops that BUILT consume their inputs: when a cut fails, its body and
     // tools stay visible, which shows what went wrong.
+    // A piece op does not consume its source: it moves the objects it takes
+    // out of it, and the source's other objects stay parts.
     const consumed = new Set();
+    const taken = new Map();
     for (const raw of ops) {
-      if (!values.get(raw.id)?.ok) continue;
+      const built = values.get(raw.id);
+      if (!built?.ok) continue;
+      if (raw.op === 'piece' && built.taken) {
+        const set = taken.get(built.taken.from) || new Set();
+        for (const s of built.taken.suffixes) set.add(s);
+        taken.set(built.taken.from, set);
+        continue;
+      }
       for (const id of opRefs(raw)) if (id !== raw.id) consumed.add(id);
     }
     const parts = [];
     // A part's material: its op's (a preset or a material op) with the op's
     // own colour / roughness / metalness on top; plain in its colour otherwise.
-    const look = (entry, color) => {
-      const m = partMaterial(entry.look?.material?.material || null, {
-        color: color || (entry.look?.material ? null : DEFAULT_COLOR),
-        roughness: entry.look?.roughness ?? null,
-        metallic: entry.look?.metallic ?? null,
+    // A piece may bring its own: a material ({material, name}; null = plain),
+    // roughness, metalness (a script object's Blender material).
+    const look = (entry, color, own = null) => {
+      const mat = own && own.material !== undefined ? own.material : entry.look?.material;
+      const m = partMaterial(mat?.material || null, {
+        color: color || (mat ? null : DEFAULT_COLOR),
+        roughness: own?.roughness ?? entry.look?.roughness ?? null,
+        metallic: own?.metallic ?? entry.look?.metallic ?? null,
         id: entry.id
       });
-      return { color: m.color, roughness: m.roughness, metallic: m.metallic, material: m, materialName: entry.look?.material?.name || 'plain' };
+      return { color: m.color, roughness: m.roughness, metallic: m.metallic, material: m, materialName: mat?.name || 'plain' };
     };
     for (const entry of report) {
       if (!entry.ok || entry.kind !== 'shape') continue;
@@ -361,13 +386,16 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
         // One part per coloured piece (an eye's white, iris, pupil, lids);
         // copies of the same piece (two mirrored eyes) share a part.
         const bySuffix = new Map();
+        const gone = taken.get(entry.id);
         for (const pc of entry.value.pieces) {
-          const slot = bySuffix.get(pc.suffix) || { color: pc.color, solids: [] };
+          if (gone?.has(pc.suffix)) continue;
+          const slot = bySuffix.get(pc.suffix) || { color: pc.color, own: pc, solids: [], surfaces: [] };
           slot.solids.push(...pc.solids.filter(s => !s.isEmpty()));
+          slot.surfaces.push(...(pc.surfaces || []));
           bySuffix.set(pc.suffix, slot);
         }
         for (const [suffix, slot] of bySuffix) {
-          const primitives = extractShape({ solids: slot.solids, surfaces: [] });
+          const primitives = extractShape({ solids: slot.solids, surfaces: slot.surfaces });
           if (!primitives.length) continue;
           let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
           for (const s of slot.solids) {
@@ -375,18 +403,24 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
             min = min.map((v, c) => Math.min(v, b.min[c]));
             max = max.map((v, c) => Math.max(v, b.max[c]));
           }
+          for (const sf of slot.surfaces) {
+            const b = boundsOfPositions(sf.positions);
+            if (!b) continue;
+            min = min.map((v, c) => Math.min(v, b.min[c]));
+            max = max.map((v, c) => Math.max(v, b.max[c]));
+          }
           parts.push({
             id: `${entry.id}_${suffix}`,
             name: `${entry.look?.name || entry.id}_${suffix}`,
             source: entry.id,
-            ...look(entry, slot.color),
+            ...look(entry, slot.color || entry.look?.color, slot.own),
             primitives,
             triangles: primitives.reduce((sum, pr) => sum + pr.indices.length / 3, 0),
             bounds: { min: roundVec(min), max: roundVec(max) },
             size: roundVec(max.map((v, c) => v - min[c])),
             volume: round(slot.solids.reduce((sum, x) => sum + x.volume(), 0), 6),
-            open: false,
-            pieces: inspect ? slot.solids.reduce((n, x) => n + x.decompose().length, 0) : undefined,
+            open: slot.surfaces.length > 0,
+            pieces: inspect ? slot.solids.reduce((n, x) => n + x.decompose().length, 0) + slot.surfaces.length : undefined,
             _solids: inspect ? slot.solids : null
           });
         }
@@ -452,6 +486,9 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
       if (e.area !== undefined) r.area = e.area;
       if (e.points !== undefined) r.points = e.points;
       if (e.detail !== undefined) r.detail = e.detail;
+      if (e.objects) r.objects = e.objects;
+      if (e.log) r.log = e.log;
+      if (e.script_seconds) r.script_seconds = e.script_seconds;
       if (e.ok && e.kind === 'shape') r.part = parts.some(p => p.id === e.id || p.source === e.id);
       if (e.ok && e.kind === 'look') r.used = e.settings === lookSettings;
       if (e.ms > 250) r.ms = e.ms;

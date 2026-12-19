@@ -8,6 +8,7 @@ import { formatFaceCount, meshWorkflowLabel } from '../../utils/workspaceMesh'
 import Viewer from '../Viewer'
 import ExportMeshDialog from '../ExportMeshDialog'
 import WorkspaceViewToolbar from './WorkspaceViewToolbar'
+import ModelScriptsDialog from './ModelScriptsDialog'
 
 const ACTION_LABELS = { generate: 'Generated', edit: 'Edited', import: 'Imported' }
 
@@ -52,6 +53,9 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
   const [clips, setClips] = useState([])
   const [clip, setClip] = useState(null)
   const [appliedRequest, setAppliedRequest] = useState(null)
+  // Blender scripts the model was built with ("Model with AI"), from its GLB.
+  const [scripts, setScripts] = useState([])
+  const [showScripts, setShowScripts] = useState(false)
   // The Animate module asks for the clip it just saved; honoured once the
   // model (and its clip list) has loaded.
   if (clipRequest && clipRequest.nonce !== appliedRequest && clips.some(c => c.name === clipRequest.clip)) {
@@ -61,6 +65,18 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
   return (
     <div className="workspace-center__mesh">
       <WorkspaceViewToolbar settings={view} onChange={onViewChange} rigged={rigged} hasLook={hasLook} />
+      {scripts.length > 0 && (
+        <button
+          type="button"
+          className="workspace-center__scripts"
+          onClick={() => setShowScripts(true)}
+          title="Read the Python the AI ran in Blender to build this model"
+        >
+          <span className="material-symbols-outlined">code_blocks</span>
+          {scripts.length === 1 ? 'Blender script' : `${scripts.length} Blender scripts`}
+        </button>
+      )}
+      {showScripts && scripts.length > 0 && <ModelScriptsDialog scripts={scripts} onClose={() => setShowScripts(false)} />}
       {clips.length > 0 && (
         <div className="workspace-center__clips" role="toolbar" aria-label="Animations">
           <span className="material-symbols-outlined" title="Animations in this mesh">animation</span>
@@ -99,8 +115,9 @@ function MeshStage({ url, view, onViewChange, clipRequest, showBoneLabels = fals
         showBoneNames={rigged && showBoneLabels}
         animationClip={clip}
         useModelLook={view.light !== 'studio'}
-        onModelLoaded={({ stats: loaded, isRigged, hasLook: loadedLook, clips: loadedClips }) => {
+        onModelLoaded={({ stats: loaded, isRigged, hasLook: loadedLook, clips: loadedClips, scripts: loadedScripts }) => {
           setStats(loaded || null)
+          setScripts(Array.isArray(loadedScripts) ? loadedScripts : [])
           setRigged(Boolean(isRigged))
           setHasLook(Boolean(loadedLook))
           setClips(Array.isArray(loadedClips) ? loadedClips : [])

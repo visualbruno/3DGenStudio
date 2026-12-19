@@ -12,13 +12,14 @@ import { findProjectAsset } from '../client.js';
 import { encodePng, downscaleRgba } from '../../vfx/png.js';
 import {
   applyEdits, beautySetup, CAMERA_NAMES, compareWithReferences, compileModel, decodeImage, focusBox, modelChecks, modelingGuide, MODEL_FORMAT,
-  readModelDoc, REFERENCE_VIEWS, renderModel, renderShots, SKY_NAMES, summarizeCompile, vocabularyLine, writeModelGlb
+  readModelDoc, REFERENCE_VIEWS, renderModel, renderShots, setScriptRunner, SKY_NAMES, summarizeCompile, vocabularyLine, writeModelGlb
 } from '../../modeling/index.js';
 import { imageSilhouette } from '../../modeling/reference.js';
 
 export const MODEL_SOURCE = 'MODELING WITH AI';
 const RENDER_VIEWS = ['front', 'back', 'left', 'right', 'top', 'bottom', 'three_quarter', 'three_quarter_back'];
 const DRAFTS = '/meshes/modeling/drafts';
+const SCRIPT_HEADERS = { 'X-GenStudio-Script': '1' };
 
 const text = value => ({ type: 'text', text: JSON.stringify(value ?? null, null, 2) });
 const image = png => ({ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' });
@@ -51,6 +52,9 @@ async function loadReference(api, projectId, ref) {
 }
 
 export function registerModelingTools(server, { api, notifyMutation }) {
+  // The script op runs Blender through the backend, which checks the user's
+  // setting, the caller and the approval, and caches (modeling/scriptRoute.js).
+  setScriptRunner(({ code, params, paramNames, inputs }) => api.apiJsonSse('/meshes/script', { code, params, param_names: paramNames, inputs }, null, { headers: SCRIPT_HEADERS }));
   const getDraft = async (draftId) => {
     if (!draftId) throw new Error('draftId is required (from new_model or open_model).');
     return api.apiJson('GET', `${DRAFTS}/${encodeURIComponent(draftId)}`);
@@ -82,12 +86,12 @@ export function registerModelingTools(server, { api, notifyMutation }) {
 
   server.registerTool('modeling_guide', {
     title: 'Modeling guide',
-    description: 'The modeling vocabulary and conventions: every op with its fields and defaults, units and axes, how parts work, the recommended workflow and an example. Read it once before your first model_ops call.',
+    description: 'The modeling vocabulary and conventions. With no topic: units and axes, how parts work, the index of topics with their ops, the workflow and an example - read it first. Then read the topics your model needs before using their ops (each gives every op\'s fields and defaults, plus its recipe).',
     inputSchema: {
-      topic: z.string().optional().describe('all (default), conventions, profiles, paths, solids, primitives, combine, deform, detail, organic, character, look, material, workflow or example')
+      topic: z.string().optional().describe('none = the overview; or one or more, comma-separated: conventions, profiles, paths, solids, primitives, combine, deform, detail, organic, character, script, look, material, workflow, example (e.g. "organic,character,material")')
     },
     annotations: { readOnlyHint: true }
-  }, async ({ topic } = {}) => ({ content: [{ type: 'text', text: modelingGuide(topic || 'all') }] }));
+  }, async ({ topic } = {}) => ({ content: [{ type: 'text', text: modelingGuide(topic || '') }] }));
 
   server.registerTool('new_model', {
     title: 'New model',
@@ -110,7 +114,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       json: {
         draft: draftRef(draft),
         references: draft.references,
-        next: draft.references.length ? 'view_references, then modeling_guide, then model_ops' : 'modeling_guide, then model_ops'
+        next: draft.references.length ? 'view_references, then modeling_guide (overview, then your topics), then model_ops' : 'modeling_guide (overview, then your topics), then model_ops'
       }
     };
   }));
@@ -193,6 +197,12 @@ export function registerModelingTools(server, { api, notifyMutation }) {
       const draft = await getDraft(draftId);
       const base = clear ? { ...draft.doc, ops: [] } : draft.doc;
       const { doc, accepted, removed, rejected } = applyEdits(base, { ops, remove, params, notes, name });
+      // Scripts whose code the AI sends here are its own: approve them before
+      // they run. A script that came inside a model from elsewhere is not
+      // approved by editing its other fields.
+      const written = (ops || []).filter(o => typeof o?.code === 'string' && accepted.includes(o.id)
+        && doc.ops.some(d => d.id === o.id && d.op === 'script' && d.code === o.code)).map(o => o.code);
+      if (written.length) await api.apiJson('POST', '/meshes/script/approve', { body: { codes: written }, headers: SCRIPT_HEADERS });
       try {
         const { compiled, summary, meta } = await storeRevision(draft, doc);
         const view = render ? renderModel(compiled, { views, mode }) : null;

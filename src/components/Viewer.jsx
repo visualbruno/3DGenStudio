@@ -121,6 +121,7 @@ function normalizeLoadedModel(asset, fitMode = 'ground') {
     // "Model with AI" files carry the model's look (sky, sun, ground) and the
     // viewer can light them with it: kept with where the model was placed.
     look: readModelLook(asset),
+    scripts: readModelScripts(asset),
     placement: { scale: root.scale.x, offset: root.position.clone() },
     // glTF clips, played by ClipPlayer when the caller picks one.
     animations: Array.isArray(asset?.animations) ? asset.animations : [],
@@ -313,6 +314,24 @@ function readModelLook(asset) {
   const vectors = ['sunDir', 'sunColor', 'envTop', 'envHorizon', 'bgTop', 'bgHorizon', 'groundAlbedo', 'center']
   if (!vectors.every(key => isVec3(look[key])) || !(look.sceneRadius > 0)) return null
   return look
+}
+
+/**
+ * The Blender scripts a "Model with AI" model was built with: the `script` ops
+ * of the document its GLB carries (extras.genstudio.model), so the user can
+ * read the code the AI ran - for a live draft and for a saved model alike.
+ */
+function readModelScripts(asset) {
+  const ops = asset?.userData?.genstudio?.model?.ops
+  if (!Array.isArray(ops)) return []
+  return ops
+    .filter(op => op && op.op === 'script' && typeof op.code === 'string')
+    .map(op => ({
+      id: String(op.id || 'script'),
+      code: op.code,
+      inputs: Array.isArray(op.inputs) ? op.inputs.filter(i => typeof i === 'string') : [],
+      material: typeof op.material === 'string' ? op.material : null
+    }))
 }
 
 const linearColor = c => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace)
@@ -579,6 +598,7 @@ export default function Viewer({
       modelUrl,
       isRigged: Boolean(skeleton?.jointCount),
       hasLook: Boolean(modelState.look),
+      scripts: modelState.scripts || [],
       stats: modelState.stats || null,
       clips: (modelState.animations || []).map(clip => ({ name: clip.name, duration: Math.round(clip.duration * 100) / 100 }))
     })

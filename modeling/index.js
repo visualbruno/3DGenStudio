@@ -18,7 +18,7 @@ export { beautySetup, CAMERA_NAMES, CAMERAS, SKIES, SKY_NAMES, renderShots, reso
 export { MATERIALS, MATERIAL_NAMES, TEXTURE_SIZES } from './materials.js';
 export { compareWithReferences, decodeImage } from './reference.js';
 export { modelingGuide, vocabularyLine } from './guide.js';
-export { OPS, OP_NAMES, FAMILIES } from './ops.js';
+export { OPS, OP_NAMES, FAMILIES, setScriptRunner } from './ops.js';
 export { evaluateExpression } from './expr.js';
 
 /**
@@ -53,6 +53,10 @@ export function summarizeCompile(compiled) {
   const warnings = compiled.ops.filter(r => r.warnings?.length).map(r => ({ id: r.id, warnings: r.warnings }));
   // Blends report the grid size they used (the AI tunes `detail` from it).
   const blends = compiled.ops.filter(r => r.ok && r.detail).map(r => ({ id: r.id, detail: r.detail, ...(r.ms ? { ms: r.ms } : {}) }));
+  // Scripts: the objects they made and what they printed (also when they failed).
+  const scripts = compiled.ops.filter(r => r.op === 'script' && (r.objects || r.log)).map(r => ({
+    id: r.id, ...(r.objects ? { objects: r.objects } : {}), ...(r.log ? { log: r.log } : {}), ...(r.script_seconds ? { seconds: r.script_seconds } : {})
+  }));
   return {
     name: compiled.doc.name,
     ops: compiled.doc.ops.length,
@@ -62,7 +66,8 @@ export function summarizeCompile(compiled) {
     bounds: compiled.bounds,
     ...(problems.length ? { problems } : {}),
     ...(warnings.length ? { warnings } : {}),
-    ...(blends.length ? { blends } : {})
+    ...(blends.length ? { blends } : {}),
+    ...(scripts.length ? { scripts } : {})
   };
 }
 

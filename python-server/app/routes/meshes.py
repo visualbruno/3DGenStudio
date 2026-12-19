@@ -21,7 +21,7 @@ from __future__ import annotations
 import base64
 import json
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -30,9 +30,8 @@ from ..config import MAX_UPLOAD_BYTES
 from ..meshio import (export_mesh, load_mesh, load_mesh_vertex_normals, load_scene,
                       mesh_stats, scene_to_mesh)
 from ..schemas import (AutoRetopoOptions, AutoUvOptions, BakeOptions, BeautyOptions, CollisionOptions,
-                       ImpostorOptions,
-                       ConvertOptions, FitOptions, FlattenOptions, HiddenFaceOptions, InspectOptions,
-                       RepairOptions, SegmentOptions, ShapeSkeletonOptions)
+                       ConvertOptions, FitOptions, FlattenOptions, HiddenFaceOptions, ImpostorOptions,
+                       InspectOptions, RepairOptions, ScriptRequest, SegmentOptions, ShapeSkeletonOptions)
 from ..services.assembly_fit import run_fit
 from ..services.auto_retopo import run_auto_retopo
 from ..services.auto_uv import run_auto_uv
@@ -45,6 +44,7 @@ from ..services.treegen.impostor import bake_impostor
 from ..services.convert_fbx import run_convert_fbx
 from ..services.inspect import run_inspect
 from ..services.mesh_beauty import render_beauty
+from ..services.mesh_script import run_script
 from ..services.mesh_thumbnail import render_mesh_thumbnail
 from ..services.repair import run_repair
 from ..services.segment import run_segment
@@ -494,6 +494,35 @@ async def beauty(
         "device": result.get("device"),
         "seconds": result.get("seconds"),
     }
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+@router.post("/script")
+async def script(body: ScriptRequest, request: Request) -> StreamingResponse:
+    """Run an AI-written Blender Python script; stream progress, then its meshes.
+
+    The `script` op of "Model with AI". Executing code is a different order of
+    risk from every other route here, so it is refused unless the caller is
+    this machine (the service may listen on 0.0.0.0 for remote GPU use) and
+    sends the X-GenStudio-Script header (a cross-site page cannot add it
+    without a CORS preflight, which fails). The Node backend checks that the
+    user allowed scripts before it calls this.
+    """
+    client = request.client.host if request.client else ""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+    if client not in _LOOPBACK_HOSTS or host not in _LOOPBACK_HOSTS:
+        raise HTTPException(status_code=403, detail="Blender scripts run only for callers on this machine.")
+    if request.headers.get("x-genstudio-script") != "1":
+        raise HTTPException(status_code=403, detail="Missing the X-GenStudio-Script header.")
+
+    def run(emit):
+        return run_script(body.code, body.params, param_names=body.param_names,
+                          inputs=[i.model_dump() for i in body.inputs], max_triangles=body.max_triangles,
+                          max_objects=body.max_objects, emit=emit)
+
+    return stream_payload(run, "Blender script")
 
 
 @router.post("/impostor")

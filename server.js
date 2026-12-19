@@ -31,6 +31,7 @@ import {
 } from './building/stylepack.js';
 import { mountMcp } from './mcp/http.js';
 import { mountModelDrafts } from './modeling/drafts.js';
+import { mountModelScripts } from './modeling/scriptRoute.js';
 import { createApiClient } from './mcp/client.js';
 import { createBatchRunner, mountBatchRuns } from './batch/runner.js';
 import { applyBakedMapsToGlb } from './batch/actionRunner.js';
@@ -478,6 +479,8 @@ app.use('/api/meshes/editor/save', express.json({ limit: '50mb' }));
 // A hand-edited clip is a key per bone per frame: a 10-second, 60-bone clip runs
 // to a few megabytes of JSON, which the global 10mb limit would reject.
 app.use('/api/animations/library', express.json({ limit: '50mb' }));
+// A Blender script's `inputs` carry whole meshes (base64) into its scene.
+app.use('/api/meshes/script', express.json({ limit: '200mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 // Authentication gate (server mode only; a no-op in a desktop install).
@@ -639,6 +642,13 @@ if (SERVER_MODE !== 'server') {
   mountModelDrafts(app, {
     dataDir: DATA_DIR,
     onChange: draft => publishAppEvent({ type: 'modelDraft', projectId: draft.projectId, draftId: draft.id, revision: draft.revision, assetId: draft.assetId })
+  });
+  // The `script` op's Blender runs (gated: see modeling/scriptRoute.js).
+  mountModelScripts(app, {
+    dataDir: DATA_DIR,
+    getSettings,
+    ensureMeshTools: () => ensureDesktopService('meshtools'),
+    meshToolsBaseUrl: buildMeshToolsBaseUrl
   });
 }
 
@@ -12932,6 +12942,13 @@ bootstrapDatabase().then(() => initializeStorage()).then(async () => {
       console.log('ℹ️  No dist/ build found — run "npm run build" to serve the UI from this server.');
     }
   });
+  // Idle keep-alive sockets must outlive the clients' own idle timeouts. With
+  // Node's default (5 s) the server closes a socket just as a client that
+  // keeps them longer reuses it, and that request dies with ECONNRESET - the
+  // AI agent's Claude Code (Bun's fetch) hit it on /mcp after ~5 s between
+  // tool calls. headersTimeout must stay above keepAliveTimeout.
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
 
   // A port collision is the one startup failure with an obvious fix, so say what
   // it is. The desktop shell picks a free port before spawning this process, but

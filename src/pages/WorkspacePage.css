@@ -1822,6 +1822,31 @@
 }
 
 /* Clip picker over the 3D stage. */
+.workspace-center__scripts {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--outline-variant);
+  background: color-mix(in srgb, var(--surface-container) 88%, transparent);
+  color: var(--on-surface-variant);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.workspace-center__scripts:hover {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+}
+
+.workspace-center__scripts .material-symbols-outlined { font-size: 17px; }
+
 .workspace-center__clips {
   position: absolute;
   left: 16px;

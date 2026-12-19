@@ -783,3 +783,30 @@ class BeautyOptions(BaseModel):
     samples: int = Field(default=64, ge=4, le=2048, description="Path-tracing samples (denoised).")
     clay: bool = Field(default=False, description="One matte grey for every model part.")
     device: Literal["auto", "cpu", "gpu"] = Field(default="auto", description="auto = a GPU when Cycles finds one.")
+
+
+class ScriptInputMaterial(BaseModel):
+    name: str | None = Field(default=None, max_length=63)
+    color: list[float | None] | None = Field(default=None, min_length=3, max_length=3, description="sRGB 0..1")
+    roughness: float | None = None
+    metallic: float | None = None
+
+
+class ScriptInput(BaseModel):
+    """A shape of the model put into the script's scene first (glTF axes, base64)."""
+
+    name: str = Field(min_length=1, max_length=63, pattern=r"^[A-Za-z0-9_-]+$")
+    positions_b64: str = Field(description="float32 x, y, z per vertex")
+    indices_b64: str = Field(description="uint32, three per triangle")
+    material: ScriptInputMaterial | None = None
+
+
+class ScriptRequest(BaseModel):
+    """`/meshes/script`: an AI-written Blender Python script (the modeling `script` op)."""
+
+    code: str = Field(min_length=1, max_length=200_000)
+    params: dict[str, float] = Field(default_factory=dict, description="The model's params, as P in the script.")
+    param_names: list[str] = Field(default_factory=list, max_length=200, description="Every param of the model (for errors).")
+    max_triangles: int = Field(default=300_000, ge=1, le=5_000_000)
+    inputs: list[ScriptInput] = Field(default_factory=list, max_length=32)
+    max_objects: int = Field(default=64, ge=1, le=256)

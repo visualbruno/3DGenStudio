@@ -27,6 +27,7 @@ const WORKFLOW = `HOW TO WORK
 const ORGANIC = `ORGANIC RECIPE (creatures, characters, cloth)
 - BODY = one blend. Torso: a loft of 4-6 oval sections (hips, waist, chest, shoulders, neck base; square 0.2-0.4 for a broad chest). Limbs: tubes through the joints (shoulder, elbow, wrist / hip, knee, ankle) with a radius per joint. Head: a scaled sphere; muzzle, jaw, cheeks: capsules or spheres. Blend them all with radius ~ half the thinner joined radius; carve eye sockets and the mouth with small spheres (carve_radius ~0.01).
 - Model one side (+X) of a symmetric body and mirror x the limbs before blending.
+- With Blender scripts allowed, a SOFT CARTOON body (chibi, mascot, plush, mushroom) can instead be blocked out with low-poly shapes and subdivided in a script op with inputs (topic script): even, rounded curves. Keep the blend for bodies with anatomy (muscles, joints, a face to sculpt).
 - On top of the body, as separate parts: eyes (the eye op), hands (the hand op), hair (the hair op), horns and antlers (tubes, or lofts ending at radius 0.001), ears (tube aspect 0.3-0.5 or a thin loft), claws, hooves. See CHARACTER below.
 - CLOTH = hollow lofts around the body (hollow 0.004-0.01): skirt or robe (axis "y", sections from the waist down to the hem), sleeves (sections from shoulder to cuff along the arm, widening for a bell sleeve), boots (open "end"), collars. Make each section a little bigger than the body under it so the body never pokes through.
 - Tails, ears, fins and wings are flat: tube aspect 0.3-0.6, or a loft with wide thin sections.
@@ -72,6 +73,22 @@ const DETAIL = `DETAIL - edges and surfaces, after the shapes are right
 - Fine relief (wood grain, brick mortar, pores) comes from the MATERIAL's textures, not from geometry: displace is for bumps bigger than a few millimetres that change the silhouette.
 - Check with render_shot (low sun from the side shows relief best).`;
 
+const SCRIPT = `SCRIPT - Blender Python for what the other ops cannot make
+- Only when the user allowed it (Settings > AI Agent). If a script op fails with "turned off", build it with the other ops and tell the user once that they can allow scripts.
+- Use a script for: smooth organic or product forms (a coarse cage + a Subdivision Surface modifier), modifiers (array, array along a curve, screw, solidify, simple deform, bevel), curves with a bevel depth (cables, railings, wrought iron), and procedural repeats (fences, tiles, shelves of books, scattered stones) - one loop instead of dozens of ops. Use the other ops for simple parts and for what you will tune often: a script reruns whole (seconds, up to minutes).
+- The scene starts EMPTY. Blender's axes, converted for you: Z is up and the ground is z = 0, the front faces -Y, the left side is +X; metres. Make objects with bpy.ops.mesh.primitive_*_add, bpy.data, bmesh or curves; name each one (obj.name = "rail"): the part is "<op id>_<name>". Apply an object's scale (bpy.ops.object.transform_apply(scale=True)) before modifiers that measure in its space (array offsets, bevel widths).
+- Params: P["WIDTH"] is the model's param; the script reruns when a param it mentions changes.
+- Subdivide BLOCKY block-outs (boxes, low-segment cylinders and spheres, unions): a blend, a sculpt or any dense mesh is already smooth, and subdividing it only multiplies its triangles.
+- inputs sends your own shapes into the scene first: "inputs": ["body", "lid"] puts objects named body and lid there (one welded mesh each, placed, with their material). Block a form out with the other ops, then in the script add a Subdivision Surface (smooth organic forms from a blocky blend or loft), solidify, bevel or a curve deform to it, or edit it with bmesh. Inputs are used up like any op's inputs: what the script leaves visible (inputs included) becomes the parts.
+- Each visible mesh object (modifiers applied) becomes a part: closed meshes are solids that booleans take, open ones are surfaces. Join repeats into one object (bpy.ops.object.join, or one bmesh) - at most 64 objects and 5 minutes, and the user's triangle limit (Settings > AI Agent, 300k unless raised) counts the inputs and the result. Objects named "_..." and hidden ones (hide_render) are helpers: cutters for a boolean modifier, curves to follow.
+- Materials: name a Blender material after a preset ("oak", "brushed_steel"...) or a material op id for that textured material; any other material gives its Principled Base Color, Roughness and Metallic as a plain one. An object without a material takes the op's material and color. One material per object keeps it one solid; several split it into open parts.
+- Normals follow the model's crease rule (edges sharper than 40 degrees stay sharp): shade_smooth is not needed.
+- The model_ops report lists each script's objects (triangles, material, open) and its print() output; an error names the line. piece takes one object out as its own shape (to cut with it, mirror or copy it); placement fields on the script op move all of its objects.
+- The script models and nothing else: no files, no network, no other programs.
+- Example with inputs, a smooth pebble from a box: {"id": "pebble", "op": "script", "inputs": ["block"], "code": "import bpy\\nob = bpy.data.objects['block']\\nob.modifiers.new('smooth', 'SUBSURF').levels = 3"}
+- Example, a row of bevelled posts:
+  {"id": "fence", "op": "script", "material": "oak", "code": "import bpy\\nbpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, P['H'] / 2))\\npost = bpy.context.active_object\\npost.name = 'posts'\\npost.scale = (0.06, 0.06, P['H'])\\nbpy.ops.object.transform_apply(scale=True)\\nrow = post.modifiers.new('row', 'ARRAY')\\nrow.count = int(P['N'])\\nrow.use_relative_offset = False\\nrow.use_constant_offset = True\\nrow.constant_offset_displace = (P['GAP'], 0, 0)\\nedge = post.modifiers.new('edges', 'BEVEL')\\nedge.width = 0.006\\nedge.segments = 2"}`;
+
 const EXAMPLE = `EXAMPLE (a stool)
 {"params": {"H": 0.45, "R": 0.17},
  "ops": [
@@ -95,10 +112,67 @@ function opDoc(spec) {
   return lines.join('\n');
 }
 
-/** The guide text, whole or for one family / section. */
-export function modelingGuide(topic = 'all') {
+// Recipe and advice topics (beside the op families), for the topic index.
+const TOPIC_NOTES = {
+  conventions: 'units, axes, ids, parts, params, expressions',
+  detail: 'bevels, round_edges and displace: edges and surfaces after the shapes are right',
+  organic: 'recipe for creatures, characters and cloth (one blend body, lofted clothing)',
+  character: 'the pass-by-pass recipe for people, statues and creatures (head, hands, cloth, hair)',
+  script: 'Blender Python for what the other ops cannot make (subdivision, modifiers, curves, repeats)',
+  look: 'render_shot, cameras, skies and the sun',
+  material: 'material presets, texture scale and the material op',
+  workflow: 'the recommended order of work',
+  example: 'a complete small model'
+};
+const TOPIC_ALIASES = { materials: 'material', all: '', overview: '' };
+// Claude Code keeps a tool result over ~50 KB out of the conversation (saved
+// to a file the agent cannot open): every answer stays well under that.
+const GUIDE_BUDGET = 30000;
+
+export function guideTopics() {
+  return [...new Set(['conventions', ...FAMILIES.map(f => f.id), 'detail', 'organic', 'character', 'script', 'look', 'material', 'workflow', 'example'])];
+}
+
+/** The short answer with no topic: conventions, the topic index, the workflow, the example. */
+function guideOverview() {
+  const index = guideTopics().filter(t => t !== 'conventions').map((t) => {
+    const family = FAMILIES.find(f => f.id === t);
+    const ops = family ? Object.values(OPS).filter(o => o.family === t).map(o => o.name) : [];
+    const what = TOPIC_NOTES[t] ? `${family ? `${family.title}; ` : ''}${TOPIC_NOTES[t]}` : family.title;
+    return `- ${t}: ${what}${ops.length ? ` - ops: ${ops.join(', ')}` : ''}`;
+  });
+  return [
+    CONVENTIONS,
+    `TOPICS - every op's fields and defaults are in its topic: read the topics this model needs BEFORE using their ops (never guess a field name). Several in one call: modeling_guide topic "primitives,combine,material" (furniture, props), "organic,character,material" (characters), "script" (Blender scripts).\n${index.join('\n')}`,
+    WORKFLOW,
+    EXAMPLE
+  ].join('\n\n');
+}
+
+/** The guide: an overview with no topic; one or more topics ("organic,character"); "full" for everything. */
+export function modelingGuide(topic = '') {
+  const names = String(topic || '').toLowerCase().split(/[\s,]+/).map(t => (t in TOPIC_ALIASES ? TOPIC_ALIASES[t] : t)).filter(Boolean);
+  if (!names.length) return guideOverview();
+  if (names.includes('full')) return guideSections('all');
+  const known = guideTopics();
+  const unknown = names.filter(n => !known.includes(n));
+  if (unknown.length) return `Unknown topic${unknown.length > 1 ? 's' : ''} ${unknown.map(n => `"${n}"`).join(', ')}. Topics: ${known.join(', ')} (several: "organic,character"; none = the overview).`;
+  const out = [];
+  const skipped = [];
+  let size = 0;
+  for (const name of [...new Set(names)]) {
+    const text = guideSections(name);
+    if (out.length && size + text.length > GUIDE_BUDGET) { skipped.push(name); continue; }
+    out.push(text);
+    size += text.length + 2;
+  }
+  if (skipped.length) out.push(`(Not included, to keep this answer short: ${skipped.join(', ')} - ask for ${skipped.length > 1 ? 'them' : 'it'} in another call.)`);
+  return out.join('\n\n');
+}
+
+function guideSections(topic) {
   const sections = [];
-  const wanted = String(topic || 'all').toLowerCase();
+  const wanted = topic;
   if (wanted === 'all' || wanted === 'conventions') sections.push(CONVENTIONS);
   for (const family of FAMILIES) {
     if (wanted !== 'all' && wanted !== family.id && !(family.id === 'material' && wanted === 'materials')) continue;
@@ -110,9 +184,9 @@ export function modelingGuide(topic = 'all') {
   if (wanted === 'all' || wanted === 'look') sections.push(LOOK);
   if (wanted === 'all' || wanted === 'material' || wanted === 'materials') sections.push(MATERIALS_TEXT);
   if (wanted === 'all' || wanted === 'detail' || wanted === 'deform') sections.push(DETAIL);
+  if (wanted === 'all' || wanted === 'script') sections.push(SCRIPT);
   if (wanted === 'all' || wanted === 'workflow') sections.push(WORKFLOW);
   if (wanted === 'all' || wanted === 'example') sections.push(EXAMPLE);
-  if (!sections.length) return `Unknown topic "${topic}". Topics: ${[...new Set(['all', 'conventions', ...FAMILIES.map(f => f.id), 'detail', 'organic', 'character', 'look', 'workflow', 'example'])].join(', ')}.`;
   return sections.join('\n\n');
 }
 

@@ -5,8 +5,9 @@ import { parseGlb } from '../meshPivot.js';
 import { VIEW_BASES } from './geom.js';
 import {
   applyEdits, compareWithReferences, compileModel, decodeImage, emptyModel, evaluateExpression, focusBox, modelChecks, modelingGuide,
-  OPS, readModelDoc, renderModel, summarizeCompile, validateOp, writeModelGlb
+  OPS, readModelDoc, renderModel, setScriptRunner, summarizeCompile, validateOp, writeModelGlb
 } from './index.js';
+import { guideTopics } from './guide.js';
 import { frameFor, gatherDraw, mergeItems } from './view.js';
 import {
   blendField, closestSurfacePoint, extractSurface, meshDistanceField, sdfCappedCone, sdfForest, sdfRoundBox, sdfRoundCone,
@@ -66,8 +67,20 @@ await test('applyEdits replaces by id, removes, keeps order', () => {
 });
 
 await test('every op is documented and buildable fields are typed', () => {
-  const guide = modelingGuide();
+  const guide = modelingGuide('full');
   for (const name of Object.keys(OPS)) assert.ok(guide.includes(`- ${name} ->`), `guide misses ${name}`);
+  // Every answer an agent gets stays far below what Claude Code keeps in the
+  // conversation (~50 KB: a bigger tool result is saved to a file it cannot read).
+  const overview = modelingGuide();
+  assert.ok(overview.length < 12000, `overview is ${overview.length} chars`);
+  for (const name of Object.keys(OPS)) assert.ok(overview.includes(name), `the topic index misses ${name}`);
+  for (const t of guideTopics()) {
+    assert.ok(overview.includes(`- ${t}:`) || t === 'conventions', `the topic index misses ${t}`);
+    assert.ok(modelingGuide(t).length < 30000, `topic ${t}`);
+  }
+  assert.ok(modelingGuide(guideTopics().join(',')).length < 31000, 'many topics at once are capped');
+  assert.match(modelingGuide(guideTopics().join(',')), /Not included.*ask for/);
+  assert.ok(modelingGuide('organic, character,script').includes('SCRIPT - Blender Python'));
   for (const spec of Object.values(OPS)) for (const [f, def] of Object.entries(spec.fields)) assert.ok(def.type, `${spec.name}.${f}`);
 });
 
@@ -931,6 +944,135 @@ await test('the GLB carries the model\'s look for the app\'s viewer', async () =
   assert.equal(plain.extras.genstudio.look.sky, 'studio');
   // An empty model has no look (nothing to light).
   assert.equal(parseGlb(await writeModelGlb(await build([]))).json.extras.genstudio.look, undefined);
+});
+
+// A stand-in for Blender: the worker's result format, for a closed cube, an
+// open quad and a second cube, in glTF axes.
+function fakeGroup(name, material, positions, indices) {
+  return {
+    name, object: name, material, vertices: positions.length / 3, triangles: indices.length / 3,
+    positions_b64: Buffer.from(new Float32Array(positions).buffer).toString('base64'),
+    indices_b64: Buffer.from(new Uint32Array(indices).buffer).toString('base64')
+  };
+}
+function cube(x0, y0, z0, s) {
+  const p = [];
+  for (const [x, y, z] of [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]) p.push(x0 + x * s, y0 + y * s, z0 + z * s);
+  return { positions: p, indices: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7] };
+}
+
+await test('the script op turns Blender objects into parts, with their materials', async () => {
+  const calls = [];
+  setScriptRunner(async ({ code, params }) => {
+    calls.push({ code, params });
+    const a = cube(0, 0, 0, 1), b = cube(2, 0, 0, 0.5);
+    return {
+      ok: true, log: 'hello\n', seconds: 0.4, triangles: 26,
+      groups: [
+        fakeGroup('body', { name: 'oak', color: [0.9, 0.9, 0.9], roughness: 0.5, metallic: 0 }, a.positions, a.indices),
+        fakeGroup('knob.001', { name: 'Red paint', color: [0.8, 0.1, 0.1], roughness: 0.3, metallic: 0.2 }, b.positions, b.indices),
+        fakeGroup('sheet', null, [0, 2, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1], [0, 1, 2, 0, 2, 3])
+      ]
+    };
+  });
+  try {
+    const c = await build([
+      { id: 'thing', op: 'script', code: "import bpy\nw = P['W']\n", material: 'brushed_steel', at: [0, 0, 1] }
+    ], { W: 2, UNUSED: 5 });
+    assert.equal(c.failed, 0, JSON.stringify(c.ops));
+    assert.deepEqual(calls[0].params, { W: 2 }, 'only the params the script mentions');
+    assert.deepEqual(c.parts.map(p => p.id).sort(), ['thing_body', 'thing_knob_001', 'thing_sheet']);
+    assert.equal(part(c, 'thing_body').materialName, 'oak', 'a material named after a preset is that preset');
+    assert.equal(part(c, 'thing_knob_001').materialName, 'plain');
+    assert.deepEqual(part(c, 'thing_knob_001').color, [0.8, 0.1, 0.1]);
+    assert.equal(part(c, 'thing_knob_001').metallic, 0.2);
+    assert.equal(part(c, 'thing_sheet').materialName, 'brushed_steel', 'no Blender material: the op\'s');
+    assert.equal(part(c, 'thing_sheet').open, true);
+    assert.ok(near(part(c, 'thing_body').volume, 1), 'the closed cube is a solid');
+    assert.ok(near(part(c, 'thing_sheet').bounds.min[2], 1) && near(part(c, 'thing_body').bounds.min[2], 1), 'placement moves solids and open surfaces');
+    const summary = summarizeCompile(c);
+    assert.equal(summary.scripts[0].log, 'hello\n');
+    assert.deepEqual(summary.scripts[0].objects.map(o => o.object), ['body', 'knob_001', 'sheet']);
+    assert.ok(c.ops.find(o => o.id === 'thing').warnings.some(w => /sheet/.test(w)), 'open objects are named in a warning');
+    await writeModelGlb(c, { maxTextureSize: 64 }); // parts from scripts write like any other
+
+    // The same code and params again: no second Blender run.
+    await build([{ id: 'thing', op: 'script', code: "import bpy\nw = P['W']\n" }], { W: 2, UNUSED: 9 });
+    assert.equal(calls.length, 1, 'a param the script does not mention does not rerun it');
+
+    // piece takes one object out; the script keeps the others as parts.
+    const p = await build([
+      { id: 'thing', op: 'script', code: "import bpy\nw = P['W']\n" },
+      { id: 'big', op: 'piece', of: 'thing', object: 'body', scale: 2 },
+      { id: 'box', op: 'box', size: [0.4, 0.4, 0.4], at: [0.5, 0.5, 0.5] },
+      { id: 'holed', op: 'cut', from: 'big', with: ['box'] }
+    ], { W: 2 });
+    assert.equal(p.failed, 0, JSON.stringify(p.ops));
+    assert.deepEqual(p.parts.map(x => x.id).sort(), ['holed', 'thing_knob_001', 'thing_sheet']);
+    assert.ok(near(part(p, 'holed').volume, 8 - 0.064), 'the taken object is a solid that booleans take');
+    const missing = await build([{ id: 'thing', op: 'script', code: "import bpy\nw = P['W']\n" }, { id: 'x', op: 'piece', of: 'thing', object: 'lid' }], { W: 2 });
+    assert.match(missing.ops.find(o => o.id === 'x').error, /no object "lid".*body, knob_001, sheet/);
+  } finally {
+    setScriptRunner(null);
+  }
+});
+
+await test('script inputs: our shapes go in welded, with their material, and are used up', async () => {
+  const calls = [];
+  setScriptRunner(async ({ inputs }) => {
+    calls.push(inputs);
+    // Blender hands the first input back unchanged, as it would after a no-op script.
+    const first = inputs[0];
+    return { ok: true, log: '', groups: [{ name: first.name, object: first.name, material: first.material && { ...first.material, color: first.material.color || [0.8, 0.8, 0.8], roughness: 0.5, metallic: 0 }, vertices: 0, triangles: 0, positions_b64: first.positions_b64, indices_b64: first.indices_b64 }] };
+  });
+  try {
+    const ops = size => [
+      { id: 'body', op: 'box', size: [size, 1, 1], at: [0, 0.5, 0], material: 'oak' },
+      { id: 'lid', op: 'sphere', radius: 0.2, color: '#ff0000' },
+      { id: 'smooth', op: 'script', inputs: ['body', 'lid'], code: 'import bpy\n' }
+    ];
+    const c = await build(ops(1));
+    assert.equal(c.failed, 0, JSON.stringify(c.ops));
+    const [body, lid] = calls[0];
+    assert.equal(body.name, 'body');
+    const raw = Buffer.from(body.positions_b64, 'base64');
+    const pos = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    assert.equal(pos.length / 3, 8, 'a box goes in as one welded mesh: 8 shared vertices');
+    assert.ok(near(Math.min(...pos.filter((_, i) => i % 3 === 1)), 0), 'placed (its `at` applied)');
+    assert.deepEqual(body.material, { name: 'oak', color: null, roughness: null, metallic: null });
+    assert.equal(lid.material.name, null);
+    assert.deepEqual(lid.material.color, [1, 0, 0]);
+    assert.deepEqual(c.parts.map(p => p.id), ['smooth_body'], 'inputs are used up; the result is the part');
+    assert.equal(part(c, 'smooth_body').materialName, 'oak', 'the input comes back with its material');
+    await build(ops(1));
+    assert.equal(calls.length, 1, 'same inputs: remembered');
+    await build(ops(2));
+    assert.equal(calls.length, 2, 'a changed input reruns the script');
+  } finally {
+    setScriptRunner(null);
+  }
+});
+
+await test('script errors and refusals reach the AI; a refusal is asked again next time', async () => {
+  let calls = 0;
+  setScriptRunner(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('Blender scripts are turned off.');
+    return { ok: false, error: "line 2: NameError: name 'cube' is not defined (in: cube())", line: 2, log: 'before\n' };
+  });
+  try {
+    const doc = [{ id: 's', op: 'script', code: 'import bpy\ncube()\n' }];
+    const off = await build(doc);
+    assert.match(off.ops[0].error, /turned off/);
+    const bad = await build(doc);
+    assert.equal(calls, 2, 'a refused run is not remembered');
+    assert.match(bad.ops[0].error, /the script failed: line 2: NameError/);
+    assert.equal(summarizeCompile(bad).scripts[0].log, 'before\n', 'print() output comes back with the error');
+    await build(doc);
+    assert.equal(calls, 3, 'a failure is asked again: the backend remembers it by what it depends on (the user\'s limit too)');
+  } finally {
+    setScriptRunner(null);
+  }
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

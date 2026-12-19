@@ -364,7 +364,12 @@ export const DEFAULT_SETTINGS = {
     compatible: { baseUrl: '', apiKey: '', images: true },
     claudePath: '',
     codexPath: '',
-    maxTurns: 40
+    maxTurns: 40,
+    // "Model with AI" may run its own Blender Python scripts (the `script`
+    // op): code on this PC, so off until the user turns it on.
+    allowScripts: false,
+    // Triangles one script may leave in its scene (and send in as inputs).
+    scriptMaxTriangles: 300000
   }
 };
 
