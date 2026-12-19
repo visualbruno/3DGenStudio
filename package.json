@@ -4,6 +4,9 @@
   "version": "4.3.0",
   "type": "module",
   "main": "electron/main.cjs",
+  "bin": {
+    "genstudio": "cli/genstudio.js"
+  },
   "description": "AI-powered 3D mesh production studio — image generation, mesh generation, UV unwrapping, and texturing pipelines.",
   "author": {
     "name": "Bruno Fargnoli",
@@ -19,6 +22,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "mcp:stdio": "node mcp/stdio.js",
+    "genstudio": "node cli/genstudio.js",
+    "test:cli": "node --test cli/args.test.mjs",
     "electron:dev": "npm run build && electron .",
     "check:packaging": "node tools/check-packaged-modules.mjs",
     "check:db": "node tools/check-generated-db.mjs",
