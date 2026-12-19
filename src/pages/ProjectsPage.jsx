@@ -35,7 +35,10 @@ const CHANGE_LOG_ENTRIES = [
     date: '2026-12-20',
     items: [
 			'Workspace: New Modeling with AI',
-			'New: CLI'
+			'New: CLI',
+			'ComfyUI Settings: Startup parameters',
+			'ComfyUI: Added a Clear Memory button',
+			'Workspace: Can select AI model/effort'
     ]
   },
   {
