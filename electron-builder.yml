@@ -82,6 +82,11 @@ files:
   - db/**/*
   # MCP automation server (POST /mcp on the backend + stdio bridge).
   - mcp/**/*
+  # The genstudio CLI: an MCP client of the backend, run on the app's own
+  # Electron runtime by the launchers in resources/bin (build/bin). It imports
+  # mcp/discover.js and @modelcontextprotocol/sdk, both shipped already.
+  - cli/**/*
+  - "!cli/**/*.test.mjs"
   # The VFX contract: document schema, block catalog, compiler and IR. server.js
   # imports it to validate an imported .vfx.json and to build an export bundle,
   # and src/ imports the same modules so the editor and the backend cannot
@@ -245,6 +250,14 @@ files:
 
 win:
   icon: public/3dgenstudio.ico
+  # The genstudio command: resources\bin\genstudio.cmd, which the NSIS installer
+  # puts on PATH through resources\cli-path.ps1 (build/installer.nsh). The
+  # Portable .exe ships them too but changes no PATH.
+  extraResources:
+    - from: build/bin/genstudio.cmd
+      to: bin/genstudio.cmd
+    - from: build/cli-path.ps1
+      to: cli-path.ps1
   target:
     - target: nsis
       arch: [x64]
@@ -266,6 +279,11 @@ portable:
 mac:
   # TODO: add build/icon.icns for a branded icon (falls back to default now).
   category: public.app-category.graphics-design
+  # The genstudio command: Contents/Resources/bin/genstudio. A .dmg has no
+  # install step, so the wiki gives the one-line symlink into /usr/local/bin.
+  extraResources:
+    - from: build/bin/genstudio
+      to: bin/genstudio
   # Apple Silicon only — NOT an arbitrary choice. The Mesh Tools service needs
   # `bpy>=5.0` (requirements.txt) for the GLB→FBX engine export, and Blender 5.x
   # dropped macOS Intel support, so no macosx x86_64 wheel exists. An Intel
@@ -295,11 +313,24 @@ linux:
   synopsis: AI-powered 3D mesh production studio
   # TODO: add build/icon.png (512x512) for a branded icon.
   category: Graphics
+  # The genstudio command: resources/bin/genstudio. The .deb links it as
+  # /usr/bin/genstudio (deb.afterInstall below); an AppImage runs it as
+  # `<AppImage> --cli <args>` (electron/main.cjs).
+  extraResources:
+    - from: build/bin/genstudio
+      to: bin/genstudio
   target:
     - target: AppImage
       arch: [x64]
     - target: deb
       arch: [x64]
+
+deb:
+  # electron-builder's stock scripts plus a /usr/bin/genstudio symlink. These
+  # REPLACE the stock ones, so they carry a verbatim copy of them; the packaging
+  # check fails when the stock templates change. See build/linux/after-install.tpl.
+  afterInstall: build/linux/after-install.tpl
+  afterRemove: build/linux/after-remove.tpl
 
 # Optional auto-update feed. Point at your GitHub releases to enable
 # electron-updater later (pairs with your existing version.json flow).

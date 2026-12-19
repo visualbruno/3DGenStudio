@@ -31,6 +31,14 @@ const PRESETS = [
 
 const CHANGE_LOG_ENTRIES = [
   {
+    version: 'v4.4.0',
+    date: '2026-12-20',
+    items: [
+			'Workspace: New Modeling with AI',
+			'New: CLI'
+    ]
+  },
+  {
     version: 'v4.3.0',
     date: '2026-12-13',
     items: [

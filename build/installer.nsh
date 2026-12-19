@@ -1,10 +1,12 @@
 ; Custom NSIS logic for the 3D Gen Studio Windows installer/uninstaller.
 ;
-; Three independent overrides live here:
+; Four independent overrides live here:
 ;   1. customRemoveFiles / customInit - directory-link (junction) safety.
 ;   2. customCheckAppRunning          - the "app is still running" check.
 ;   3. customRemoveFiles / customUnInstall - "delete your data too?" on uninstall
 ;      (both drive the same un.MaybeRemoveAppData; see it for why).
+;   4. customInstall / customRemoveFiles - the genstudio CLI on PATH
+;      (GENSTUDIO_CLI_PATH, next to customCheckAppRunning).
 ;
 ; WHY THE LINK PURGE EXISTS
 ; -------------------------
@@ -332,6 +334,49 @@ FunctionEnd
     Pop $R1
     Pop $R0
   ${EndIf}
+!macroend
+
+; THE genstudio COMMAND ON PATH
+; ------------------------------
+; <install>\resources\bin holds genstudio.cmd, which runs the CLI on the app's
+; own Electron runtime. Install puts that folder on PATH - the user PATH for a
+; per-user install, the machine PATH for an all-users one - and a real uninstall
+; takes it off. An UPDATE leaves it alone: the old uninstaller runs with
+; --updated before the new files land, and removing the entry there only for
+; customInstall to add it back would leave PATH without it if the update failed
+; half-way.
+;
+; The edit itself is build\cli-path.ps1 (shipped as resources\cli-path.ps1),
+; never NSIS string code: NSIS strings are capped at 1024 characters, and the
+; usual NSIS PATH append silently truncates a longer PATH. See that script.
+;
+; A failure is reported and otherwise ignored: the app works without the
+; command, and an installer that dies over PATH would be far worse.
+;
+; A macro, not a Function: it reads $installMode, which only exists once the
+; vendor's multiUser.nsh has run (see the note next to $appDataPerMachine).
+!macro GENSTUDIO_CLI_PATH _ACTION
+  Push $R0
+  Push $R1
+  ${If} $installMode == "all"
+    StrCpy $R0 "machine"
+  ${Else}
+    StrCpy $R0 "user"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\resources\cli-path.ps1"
+    DetailPrint "genstudio command: ${_ACTION} $INSTDIR\resources\bin ($R0 PATH)"
+    nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\resources\cli-path.ps1" ${_ACTION} $R0 "$INSTDIR\resources\bin"`
+    Pop $R1
+    ${If} $R1 != "0"
+      DetailPrint "Could not ${_ACTION} the genstudio command on PATH (exit $R1). The app itself is not affected."
+    ${EndIf}
+  ${EndIf}
+  Pop $R1
+  Pop $R0
+!macroend
+
+!macro customInstall
+  !insertmacro GENSTUDIO_CLI_PATH add
 !macroend
 
 !ifdef BUILD_UNINSTALLER
@@ -725,6 +770,13 @@ FunctionEnd
     ; macro - NOT from customUnInstall, which the vendor inserts BEFORE this block
     ; and therefore ahead of the question.
     !insertmacro ASK_ABOUT_APP_DATA
+
+    ; Off PATH before the files go: cli-path.ps1 is one of them. Done here and
+    ; not in customUnInstall because the vendor has moved that hook to either
+    ; side of the delete block between versions (see un.MaybeRemoveAppData).
+    ${IfNot} ${isUpdated}
+      !insertmacro GENSTUDIO_CLI_PATH remove
+    ${EndIf}
 
     StrCpy $purgedLinkCount 0
 

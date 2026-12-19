@@ -5,6 +5,8 @@
 # ("bad interpreter: /usr/bin/env bash^M"). core.autocrlf=true would otherwise
 # convert them on checkout.
 *.sh text eol=lf
+# The packaged genstudio launcher (macOS/Linux) has no .sh extension.
+build/bin/genstudio text eol=lf
 
 # Windows batch files need CRLF.
 *.bat text eol=crlf

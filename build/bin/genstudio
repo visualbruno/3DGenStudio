@@ -1,0 +1,39 @@
+#!/bin/sh
+# genstudio - command-line interface of the 3D Gen Studio desktop app (macOS, Linux).
+#
+# Runs Resources/app/cli/genstudio.js on the app's own Electron runtime
+# (ELECTRON_RUN_AS_NODE), so no Node install is needed - the same way the app
+# runs its backend. Shipped as <resources>/bin/genstudio and reached through a
+# symlink (/usr/bin/genstudio from the .deb, /usr/local/bin/genstudio made by
+# hand on macOS), so resolve the real location before looking for the app.
+#
+# MUST be committed with mode 100755 (git update-index --chmod=+x): electron-
+# builder copies the mode it finds, and tools/check-packaged-modules.mjs fails
+# the build otherwise.
+set -e
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+resources=$(cd "$(dirname "$self")/.." && pwd -P)
+
+case $(uname -s) in
+  # 3D Gen Studio.app/Contents/{MacOS/<productName>, Resources/bin/genstudio}
+  Darwin) electron="$resources/../MacOS/3D Gen Studio" ;;
+  # /opt/3D Gen Studio/{<executableName>, resources/bin/genstudio}; the Linux
+  # executable is named after package.json "name" unless linux.executableName
+  # is set (electron-builder linuxPackager).
+  *) electron="$(dirname "$resources")/app" ;;
+esac
+
+if [ ! -x "$electron" ]; then
+  echo "genstudio: cannot find the 3D Gen Studio executable at $electron" >&2
+  exit 3
+fi
+
+ELECTRON_RUN_AS_NODE=1 exec "$electron" "$resources/app/cli/genstudio.js" "$@"

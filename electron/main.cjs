@@ -1474,7 +1474,34 @@ function shutdown() {
   try { fs.rmSync(path.join(DATA_ROOT, 'data', 'runtime.json'), { force: true }); } catch { /* ignore */ }
 }
 
-if (!app.requestSingleInstanceLock()) {
+// `<app> --cli <args>` runs the genstudio CLI on this app's runtime and exits,
+// opening no window. It exists for the AppImage, whose resources/bin/genstudio
+// lives inside an image that is only mounted while it runs, so nothing on PATH
+// can point at it. Installed builds use the launchers in resources/bin instead
+// (build/bin): on Windows this route prints nothing, because the exe is a
+// GUI-subsystem program with no console. Checked before the single-instance
+// lock so the CLI works while the app is open, and before boot() so it never
+// starts a backend.
+function cliArgs() {
+  const index = process.argv.indexOf('--cli');
+  return index === -1 ? null : process.argv.slice(index + 1);
+}
+
+function runCli(args) {
+  const child = spawn(process.execPath, [path.join(APP_ROOT, 'cli', 'genstudio.js'), ...args], {
+    stdio: 'inherit',
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  });
+  child.on('exit', (code, signal) => app.exit(code ?? (signal ? 130 : 1)));
+  child.on('error', (error) => {
+    process.stderr.write(`genstudio: ${error.message}\n`);
+    app.exit(3);
+  });
+}
+
+if (cliArgs()) {
+  runCli(cliArgs());
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {

@@ -11,11 +11,29 @@ runtime, so the CLI always matches the app it talks to. Adding a tool to
 
 The app must be running (the desktop app, or `npm run dev` in a checkout).
 
+From a checkout:
+
 ```sh
-npm run genstudio -- status          # from a checkout, no install
+npm run genstudio -- status          # no install
 npm link                             # or put `genstudio` on PATH
 genstudio status
 ```
+
+The desktop app ships it too, running on the app's own Electron runtime
+(`ELECTRON_RUN_AS_NODE`), so no Node install is needed:
+
+| Build | How `genstudio` is reached |
+|---|---|
+| Windows installer | `resources\bin\genstudio.cmd`; the installer adds `resources\bin` to PATH (user or machine, by install mode) through `resources\cli-path.ps1`, and a real uninstall removes it (an update leaves it) — `build/installer.nsh` |
+| Linux .deb | `/usr/bin/genstudio` → `/opt/3D Gen Studio/resources/bin/genstudio` — `build/linux/after-install.tpl` |
+| macOS | `Contents/Resources/bin/genstudio`; the user symlinks it into `/usr/local/bin` (no install step to hook) |
+| Linux AppImage | `<AppImage> --cli <args>` — `electron/main.cjs` |
+| Windows Portable | not supported (unpacks to a new temp folder every run) |
+
+The launchers live in `build/bin/`. `npm run check:packaging` fails when the
+CLI or one of its imports is missing from `files:`, when a launcher names the
+wrong executable, when `build/linux/*.tpl` drift from electron-builder's stock
+scripts, or when `build/bin/genstudio` is not committed as 100755.
 
 ## Use
 

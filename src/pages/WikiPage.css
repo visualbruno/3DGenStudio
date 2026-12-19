@@ -541,6 +541,8 @@
   line-height: 1.25;
   margin: 2rem 0 0.85rem;
   letter-spacing: -0.01em;
+  /* An in-page [link](#heading) scrolls here; leave air above the title. */
+  scroll-margin-top: 1rem;
 }
 .wiki-markdown h1 { font-size: 1.6rem; }
 .wiki-markdown h2 { font-size: 1.3rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--outline-variant); }
