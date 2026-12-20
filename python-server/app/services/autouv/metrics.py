@@ -207,16 +207,23 @@ def uv_overlap(uv, faces, resolution=1024, chunk=2_000_000, return_hits=False):
         c = cnt[tri]
         t = np.repeat(tri, c)
         off = np.arange(c.sum()) - np.repeat(np.cumsum(c) - c, c)
-        px = lo[t, 0] + off % nx[t]
-        py = lo[t, 1] + off // nx[t]
+        # Per-triangle values are repeated per candidate texel ONCE (np.repeat
+        # over the group, not a fancy gather per use): same arithmetic as
+        # indexing with t, a third of the memory traffic.
+        nxt = np.repeat(nx[tri], c)
+        lot = np.repeat(lo[tri], c, axis=0)
+        Tt = np.repeat(T[tri], c, axis=0)                     # (N, 3, 2)
+        st = np.repeat(sgn[tri], c)
+        px = lot[:, 0] + off % nxt
+        py = lot[:, 1] + off // nxt
         cx = px + 0.5
         cy = py + 0.5
         inside = np.ones(len(t), dtype=bool)
         for k in range(3):
-            a0 = T[t, k]
-            a1 = T[t, (k + 1) % 3]
+            a0 = Tt[:, k]
+            a1 = Tt[:, (k + 1) % 3]
             e = (a1[:, 0] - a0[:, 0]) * (cy - a0[:, 1]) - (a1[:, 1] - a0[:, 1]) * (cx - a0[:, 0])
-            inside &= e * sgn[t] > 0
+            inside &= e * st > 0
         pix = py[inside] * res + px[inside]
         cover += np.bincount(pix, minlength=res * res).astype(np.int32)
         hits_tri.append(t[inside])

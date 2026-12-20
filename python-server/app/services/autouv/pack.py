@@ -23,6 +23,8 @@ mip/bilinear bleed between islands at low texture resolutions.
 """
 from __future__ import annotations
 
+import bisect
+
 import numpy as np
 from scipy import fft as _fft
 from scipy.ndimage import binary_erosion, maximum_filter
@@ -31,79 +33,105 @@ from scipy.ndimage import binary_erosion, maximum_filter
 def _skyline_pack(boxes, bin_w, rotate=True):
     """Place [w, h] boxes (already padded). Returns placements, used_w, used_h.
 
-    placements[i] = (x, y, rotated). Skyline = list of [x, top_y, width].
-    """
-    skyline = [[0.0, 0.0, bin_w]]
-    placements = {}
+    placements[i] = (x, y, rotated). Skyline = segments [x, top_y, width]
+    left to right, adjacent tops always differing.
 
-    def level_for(start, w):
-        """Lowest y at which a span of width w starting at segment ``start`` fits."""
-        x0 = skyline[start][0]
-        if x0 + w > bin_w + 1e-9:
-            return None
-        rem, y, i = w, 0.0, start
-        while rem > 1e-12:
-            if i >= len(skyline):
-                return None
-            y = max(y, skyline[i][1])
-            rem -= skyline[i][2]
-            i += 1
-        return y
+    Each box goes where its top lands lowest (leftmost on ties) among every
+    start segment and both turns. All starts are scored at once with numpy: a
+    span starting at segment s covers s..j, j the first segment where the
+    running width reaches the box width (to 1e-12), and rests on their highest
+    top (a sparse-table range maximum). A truck's 1,600 islands x 10 bin
+    widths were ~24 million scalar Python calls here.
+    """
+    sx = [0.0]          # segment starts, tops, widths (parallel lists)
+    sy = [0.0]
+    sw = [bin_w]
+    placements = {}
 
     def add_at(x, y, w, h):
         """Insert a box of width w at x and raise the skyline to y + h."""
         new_top = y + h
-        out = []
-        placed = False
         x_end = x + w
-        for seg in skyline:
-            sx, sy, sw = seg
-            sx_end = sx + sw
-            if sx_end <= x + 1e-12 or sx >= x_end - 1e-12:
-                out.append(seg)                      # untouched
-                continue
-            # trim left remainder
-            if sx < x - 1e-12:
-                out.append([sx, sy, x - sx])
-            if not placed:
-                out.append([x, new_top, w])
-                placed = True
-            # trim right remainder
-            if sx_end > x_end + 1e-12:
-                out.append([x_end, sy, sx_end - x_end])
-        # merge adjacent segments at equal height
-        merged = [out[0]]
-        for seg in out[1:]:
-            if abs(seg[1] - merged[-1][1]) < 1e-12:
-                merged[-1][2] += seg[2]
+        m = len(sx)
+        # overlapped segments are one contiguous run a..b
+        a = bisect.bisect_right(sx, x) - 1
+        while a > 0 and sx[a] + sw[a] > x + 1e-12:
+            a -= 1
+        while a < m and sx[a] + sw[a] <= x + 1e-12:
+            a += 1
+        b = a
+        while b + 1 < m and sx[b + 1] < x_end - 1e-12:
+            b += 1
+        mid_x, mid_y, mid_w = [], [], []
+        if sx[a] < x - 1e-12:                            # left remainder
+            mid_x.append(sx[a]); mid_y.append(sy[a]); mid_w.append(x - sx[a])
+        mid_x.append(x); mid_y.append(new_top); mid_w.append(w)
+        b_end = sx[b] + sw[b]
+        if b_end > x_end + 1e-12:                         # right remainder
+            mid_x.append(x_end); mid_y.append(sy[b]); mid_w.append(b_end - x_end)
+        # merge equal tops; only the new piece and its neighbours can match
+        lo, hi = max(a - 1, 0), min(b + 2, m)
+        wx = sx[lo:a] + mid_x + sx[b + 1:hi]
+        wy = sy[lo:a] + mid_y + sy[b + 1:hi]
+        ww = sw[lo:a] + mid_w + sw[b + 1:hi]
+        mx, my, mw = [wx[0]], [wy[0]], [ww[0]]
+        for i in range(1, len(wx)):
+            if abs(wy[i] - my[-1]) < 1e-12:
+                mw[-1] += ww[i]
             else:
-                merged.append(seg)
-        skyline[:] = merged
+                mx.append(wx[i]); my.append(wy[i]); mw.append(ww[i])
+        sx[lo:hi] = mx
+        sy[lo:hi] = my
+        sw[lo:hi] = mw
 
     order = sorted(range(len(boxes)), key=lambda b: (-boxes[b][2], -boxes[b][1]))
     used_w = used_h = 0.0
     for bi in order:
         _, w, h, _ = boxes[bi]
-        best = None  # (top_y, x, rotated, w, h)
+        xs = np.array(sx)
+        ys = np.array(sy)
+        cum = np.concatenate([[0.0], np.cumsum(sw)])
+        m = len(xs)
+        starts = np.arange(m)
+        # sparse table: table[k][i] = max(ys[i : i + 2**k])
+        table = [ys]
+        while (1 << len(table)) <= m:
+            prev, half = table[-1], 1 << (len(table) - 1)
+            table.append(np.maximum(prev[:-half], prev[half:]))
+        best = None  # (top_y, x, rotated, w, h, y)
         for rot, (cw, ch) in enumerate(((w, h), (h, w)) if rotate else ((w, h),)):
-            for start in range(len(skyline)):
-                x = skyline[start][0]
-                y = level_for(start, cw)
-                if y is None:
-                    continue
-                key = (y + ch, x)
-                if best is None or key < (best[0], best[1]):
-                    best = (y + ch, x, rot, cw, ch, y)
+            k = np.searchsorted(cum, cum[:-1] + cw - 1e-12, side="left")
+            ok = (xs + cw <= bin_w + 1e-9) & (k <= m)
+            if not ok.any():
+                continue
+            s0 = starts[ok]
+            j = k[ok] - 1                                 # last covered segment
+            n_cov = j - s0 + 1
+            # a zero-width box (a degenerate island) covers no segment and,
+            # as in the scalar countdown, rests at height 0
+            y = np.zeros(len(s0))
+            lvl = np.zeros(len(s0), dtype=np.int64)
+            pos = n_cov > 0
+            lvl[pos] = np.floor(np.log2(n_cov[pos])).astype(np.int64)
+            for q in np.unique(lvl[pos]):
+                sel = pos & (lvl == q)
+                t = table[q]
+                y[sel] = np.maximum(t[s0[sel]], t[j[sel] - (1 << q) + 1])
+            top = y + ch
+            i = int(np.argmin(top))                       # first = leftmost
+            key = (float(top[i]), float(xs[s0[i]]))
+            if best is None or key < (best[0], best[1]):
+                best = (key[0], key[1], rot, cw, ch, float(y[i]))
         if best is None:                              # forced overflow (rare)
-            x, y = 0.0, max((s[1] for s in skyline), default=0.0)
+            x, y0 = 0.0, max(sy, default=0.0)
             cw, ch, rot = w, h, 0
-            add_at(x, y, cw, ch)
+            add_at(x, y0, cw, ch)
         else:
-            _, x, rot, cw, ch, y = best
-            add_at(x, y, cw, ch)
-        placements[bi] = (x, y, bool(rot))
+            _, x, rot, cw, ch, y0 = best
+            add_at(x, y0, cw, ch)
+        placements[bi] = (x, y0, bool(rot))
         used_w = max(used_w, x + cw)
-        used_h = max(used_h, y + ch)
+        used_h = max(used_h, y0 + ch)
     return placements, used_w, used_h
 
 

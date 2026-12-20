@@ -301,40 +301,28 @@ def _cut_graph(topo, cost):
     G = coo_matrix((wgt, (lo_f[first], hi_f[first])),
                    shape=(topo.n_faces, topo.n_faces)).tocsr()
     T = minimum_spanning_tree(G).tocoo()
-    tree_pk = set((np.minimum(T.row, T.col) * np.int64(topo.n_faces)
-                   + np.maximum(T.row, T.col)).tolist())
+    tree_pk = (np.minimum(T.row, T.col) * np.int64(topo.n_faces)
+               + np.maximum(T.row, T.col))
     in_tree = np.zeros(len(inner), dtype=bool)
-    in_tree[first] = np.fromiter((int(k) in tree_pk for k in pk[first]), bool, len(first))
+    in_tree[first] = np.isin(pk[first], tree_pk)
     cand = inner[~in_tree]
 
-    # prune dangling cut edges; boundary edges are fixed anchors
-    deg = np.zeros(n, dtype=np.int64)
+    # Prune dangling cut edges; boundary edges are fixed anchors. Whatever
+    # survives repeated removal of edges at a degree-1 vertex does not depend
+    # on the removal order, so each round drops every such edge at once.
     bnd = topo.edge_count == 1
-    np.add.at(deg, topo.edge_lo[bnd], 1)
-    np.add.at(deg, topo.edge_hi[bnd], 1)
-    np.add.at(deg, topo.edge_lo[cand], 1)
-    np.add.at(deg, topo.edge_hi[cand], 1)
-    inc: dict[int, set] = {}
-    for e in cand.tolist():
-        inc.setdefault(int(topo.edge_lo[e]), set()).add(e)
-        inc.setdefault(int(topo.edge_hi[e]), set()).add(e)
-    alive = set(cand.tolist())
-    stack = [v for v in inc if deg[v] == 1]
-    while stack:
-        v = stack.pop()
-        if deg[v] != 1:
-            continue
-        es = [e for e in inc.get(v, ()) if e in alive]
-        if not es:
-            continue
-        e = es[0]
-        alive.discard(e)
-        for u in (int(topo.edge_lo[e]), int(topo.edge_hi[e])):
-            deg[u] -= 1
-            inc[u].discard(e)
-            if deg[u] == 1:
-                stack.append(u)
-    kept = np.fromiter(alive, np.int64, len(alive))
+    anchor = (np.bincount(topo.edge_lo[bnd], minlength=n)
+              + np.bincount(topo.edge_hi[bnd], minlength=n))
+    lo_c, hi_c = topo.edge_lo[cand], topo.edge_hi[cand]
+    alive = np.ones(len(cand), dtype=bool)
+    while True:
+        deg = (anchor + np.bincount(lo_c[alive], minlength=n)
+               + np.bincount(hi_c[alive], minlength=n))
+        leaf = alive & ((deg[lo_c] == 1) | (deg[hi_c] == 1))
+        if not leaf.any():
+            break
+        alive &= ~leaf
+    kept = cand[alive]
     k, _, _ = _edge_keys(topo.edge_lo[kept], topo.edge_hi[kept], n)
     return k
 

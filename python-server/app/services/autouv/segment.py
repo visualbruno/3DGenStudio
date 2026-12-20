@@ -31,6 +31,8 @@ the cap.
 from __future__ import annotations
 
 import heapq
+import math
+
 import numpy as np
 
 from .mesh import Mesh
@@ -50,7 +52,9 @@ class _Chart:
 
 
 def _angle(a, b):
-    return float(np.arccos(np.clip(np.dot(a, b), -1.0, 1.0)))
+    # math.acos on a clamped Python float: bit-identical to np.arccos(np.clip)
+    # and 3x cheaper -- segment() calls this a million times on 100k faces
+    return math.acos(min(1.0, max(-1.0, float(a @ b))))
 
 
 def segment(

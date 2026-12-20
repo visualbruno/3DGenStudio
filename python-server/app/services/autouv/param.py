@@ -214,12 +214,15 @@ def arap(local_verts, local_faces, uv_init, iters=4):
     rows = np.concatenate([ai, bi, ai, bi])
     cols = np.concatenate([ai, bi, bi, ai])
     data = np.concatenate([w, w, -w, -w])
-    A = coo_matrix((data, (rows, cols)), shape=(n, n)).tolil()
-    # pin vertex 0 to remove the translational null space
-    A[0, :] = 0.0
-    A[0, 0] = 1.0
+    # pin vertex 0 to remove the translational null space: drop row 0 and put
+    # a 1 on its diagonal (built directly -- a LIL round trip to edit one row
+    # cost more than the factorisation on small charts)
+    keep = rows != 0
+    rows = np.concatenate([rows[keep], [0]])
+    cols = np.concatenate([cols[keep], [0]])
+    data = np.concatenate([data[keep], [1.0]])
     try:
-        lu = splu(csc_matrix(A))
+        lu = splu(csc_matrix((data, (rows, cols)), shape=(n, n)))
     except Exception:
         return None, False
 
@@ -228,7 +231,7 @@ def arap(local_verts, local_faces, uv_init, iters=4):
     fa = local_faces                                     # (F,3)
 
     for _ in range(max(1, iters)):
-        # ---- local step: best rotation per triangle (batched 2x2 SVD) -----
+        # ---- local step: best rotation per triangle (closed form) ---------
         # S_t = sum_edges w * du * dx^T  (du = current uv diff, dx = ref diff)
         du = np.concatenate([uv[fa[:, a]] - uv[fa[:, b]] for a, b, _ in E], axis=0)
         we = w[:, None]
@@ -237,13 +240,17 @@ def arap(local_verts, local_faces, uv_init, iters=4):
         contrib = (we * du)[:, :, None] * dP[:, None, :]  # (3F,2,2)
         for k in range(3):
             S += contrib[k * nf:(k + 1) * nf]
-        U, _, Vt = np.linalg.svd(S)
-        R = np.matmul(U, Vt)                              # (F,2,2)
-        det = np.linalg.det(R)
-        flip = det < 0
-        if np.any(flip):                                  # enforce proper rotation
-            U[flip, :, -1] *= -1.0
-            R = np.matmul(U, Vt)
+        # The proper rotation closest to S (what U Vt gives after the det<0
+        # fix) in closed form: in 2D it is the rotation by
+        # atan2(S10 - S01, S00 + S11). np.linalg.svd on (F,2,2) stacks paid
+        # ~0.5 ms of call overhead per chart per iteration.
+        theta = np.arctan2(S[:, 1, 0] - S[:, 0, 1], S[:, 0, 0] + S[:, 1, 1])
+        c, s_ = np.cos(theta), np.sin(theta)
+        R = np.empty((nf, 2, 2))
+        R[:, 0, 0] = c
+        R[:, 0, 1] = -s_
+        R[:, 1, 0] = s_
+        R[:, 1, 1] = c
 
         # ---- global step: solve A uv = rhs --------------------------------
         # rhs[a] += w * R_t dx ; rhs[b] -= w * R_t dx
