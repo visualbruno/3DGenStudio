@@ -4,8 +4,11 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# autoremesher_cli, built from native/autoremesher (build.bat / build.sh, and
-# the desktop CI before packaging). Per-platform binaries are not committed.
+# autoremesher_cli and the autouv_native library, built from native/autoremesher
+# and native/autouv (build.bat / build.sh, and the desktop CI before packaging).
+# Per-platform binaries are not committed.
 bin/
 native/autoremesher/build/
 native/autoremesher/build.log
+native/autouv/build/
+native/autouv/build.log

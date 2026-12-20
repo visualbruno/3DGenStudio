@@ -36,6 +36,7 @@ import math
 import numpy as np
 
 from .mesh import Mesh
+from . import _native
 
 
 class _Chart:
@@ -70,6 +71,12 @@ def segment(
 
     ``parts`` (optional, one id per face) fences the growth: no chart ever
     spans two parts, so every part boundary is a seam."""
+    # C++ port (native/autouv/src/segment.cpp), same heap order and tie rules
+    native = _native.segment(mesh.face_normals, mesh.face_areas, mesh.adjacency,
+                             mesh.adjacency_angle, parts, max_cone_deg, sharp_weight,
+                             min_faces, min_area_frac, fold_cap_deg)
+    if native is not None:
+        return native
     F = mesh.n_faces
     normals = mesh.face_normals
     areas = mesh.face_areas

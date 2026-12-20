@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import _native
+
 _EPS = 1e-12
 ENERGY_CAP = 50.0
 
@@ -180,6 +182,10 @@ def uv_overlap(uv, faces, resolution=1024, chunk=2_000_000, return_hits=False):
     mask = np.zeros(F, dtype=bool)
     if F == 0:
         return mask, 0.0
+    if not return_hits:
+        native = _native.uv_overlap(uv, faces, resolution)
+        if native is not None:
+            return native
     res = int(resolution)
     T = np.clip(uv[faces], 0.0, 1.0) * res                     # (F, 3, 2)
     lo = np.ceil(T.min(axis=1) - 0.5).astype(np.int64)
@@ -276,6 +282,9 @@ def boundary_crosses(uv, faces):
     uniform grid sized to the longest boundary edge, so the cost stays near
     linear in the boundary length instead of quadratic.
     """
+    native = _native.boundary_crosses(uv, faces)
+    if native is not None:
+        return native
     a = faces.reshape(-1)
     b = faces[:, [1, 2, 0]].reshape(-1)
     lo, hi = np.minimum(a, b), np.maximum(a, b)
@@ -338,6 +347,9 @@ def island_overlap(uv, faces, resolution=64):
     """
     if len(faces) < 2:
         return 0.0
+    native = _native.island_overlap(uv, faces, resolution)
+    if native is not None:
+        return native
     area = signed_uv_area(uv, faces)
     if (np.all(area > 0) or np.all(area < 0)) and not boundary_crosses(uv, faces):
         return 0.0

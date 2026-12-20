@@ -29,6 +29,8 @@ import numpy as np
 from scipy import fft as _fft
 from scipy.ndimage import binary_erosion, maximum_filter
 
+from . import _native
+
 
 def _skyline_pack(boxes, bin_w, rotate=True):
     """Place [w, h] boxes (already padded). Returns placements, used_w, used_h.
@@ -43,6 +45,11 @@ def _skyline_pack(boxes, bin_w, rotate=True):
     top (a sparse-table range maximum). A truck's 1,600 islands x 10 bin
     widths were ~24 million scalar Python calls here.
     """
+    order = sorted(range(len(boxes)), key=lambda b: (-boxes[b][2], -boxes[b][1]))
+    # C++ port of exactly this function (native/autouv/src/pack.cpp)
+    native = _native.skyline([(b[1], b[2]) for b in boxes], order, bin_w, rotate)
+    if native is not None:
+        return native
     sx = [0.0]          # segment starts, tops, widths (parallel lists)
     sy = [0.0]
     sw = [bin_w]
@@ -84,7 +91,6 @@ def _skyline_pack(boxes, bin_w, rotate=True):
         sy[lo:hi] = my
         sw[lo:hi] = mw
 
-    order = sorted(range(len(boxes)), key=lambda b: (-boxes[b][2], -boxes[b][1]))
     used_w = used_h = 0.0
     for bi in order:
         _, w, h, _ = boxes[bi]
@@ -346,6 +352,26 @@ def _attempt(shapes, scales, order, turns, n, pad):
     without crossing its outline -- and the chosen spot is checked with the
     whole bitmap anyway, falling back to the FFT if that ever fails.
     """
+    if _native.available():
+        # C++ (native/autouv/src/pack.cpp) places the whole attempt: the
+        # bitmaps depend only on the scale, so they are all made first, and
+        # the same first-free-spot rule runs on bit-packed rows -- exact, so
+        # the layout is the one this function would build.
+        per_island = []
+        for i in order:
+            ks = list(turns) + ([4, 5] if shapes[i].diagonal else [])
+            masks = [shapes[i].mask(k, scales[i]) for k in ks]
+            masks = [(p, m) for p, m in masks if m.shape[0] <= n and m.shape[1] <= n]
+            if not masks:
+                return None
+            per_island.append(masks)
+        spots = _native.place([[m for _, m in masks] for masks in per_island], n, pad)
+        if spots is None:
+            return None
+        placed = [None] * len(shapes)
+        for i, masks, (t, y, x) in zip(order, per_island, spots):
+            placed[i] = masks[t][0] + (x, y)
+        return placed
     occ = np.zeros((n, n), dtype=bool)
     placed = [None] * len(shapes)
     for i in order:

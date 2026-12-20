@@ -38,6 +38,22 @@ if not exist "bin\win-x64\autoremesher_cli.exe" (
   )
 )
 
+:: Auto UV's C++ kernels: a native library built from native\autouv. Without it
+:: Auto UV runs its Python code (same result, several times slower), so a
+:: failed build is not fatal; it is retried on the next start.
+if not exist "bin\win-x64\autouv_native.dll" (
+  where cmake >nul 2>nul
+  if !errorlevel! equ 0 (
+    echo Building the Auto UV kernels ^(one time, about a minute^)...
+    call native\autouv\build.bat > native\autouv\build.log 2>&1
+    if exist "bin\win-x64\autouv_native.dll" (
+      echo Auto UV kernels built.
+    ) else (
+      echo Auto UV kernel build failed ^(see native\autouv\build.log^); Auto UV will run slower.
+    )
+  )
+)
+
 :: Override host/port via env if needed, e.g. set MESHTOOLS_PORT=8200
 python main.py
 goto :eof

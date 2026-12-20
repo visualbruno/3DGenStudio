@@ -74,4 +74,18 @@ if [ ! -x "bin/$AR_OS-$AR_ARCH/autoremesher_cli" ]; then
   fi
 fi
 
+# --- Auto UV kernels ------------------------------------------------------------
+# A native library built from native/autouv. Without it Auto UV runs its Python
+# code (same result, several times slower), so a failed build is not fatal; it
+# is retried on the next start.
+case "$AR_OS" in mac) UV_LIB=libautouv_native.dylib ;; *) UV_LIB=libautouv_native.so ;; esac
+if [ ! -f "bin/$AR_OS-$AR_ARCH/$UV_LIB" ]; then
+  if command -v cmake >/dev/null 2>&1 && { command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1; }; then
+    echo "Building the Auto UV kernels (one time, about a minute)..."
+    bash native/autouv/build.sh >native/autouv/build.log 2>&1 \
+      && echo "Auto UV kernels built." \
+      || echo "Auto UV kernel build failed (see native/autouv/build.log); Auto UV will run slower."
+  fi
+fi
+
 python main.py

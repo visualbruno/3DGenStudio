@@ -43,15 +43,17 @@ def seam_costs(mesh, vertex_weight=None, sharp_discount=2.0):
     return np.maximum(cost, 1e-12)
 
 
-def _min_cut(band, core_a, core_b, adj, cost, scale):
-    """Source-side band faces of the min cut between ``core_a`` and ``core_b``."""
+def _min_cut(band, core_a, core_b, fa, fb, cap):
+    """Source-side band faces of the min cut between ``core_a`` and ``core_b``.
+
+    ``fa``/``fb``/``cap`` are the adjacency rows around the two charts (any
+    subset that holds every row touching the band, in mesh order) and their
+    integer capacities."""
     n = len(band)
     S, T = n, n + 1
-    fa, fb = adj[:, 0], adj[:, 1]
     local = np.full(len(core_a), -1, dtype=np.int64)
     local[band] = np.arange(n)
     in_band = local >= 0
-    cap = np.clip(np.round(cost / scale), 1, 10**6).astype(np.int64)
 
     us, vs, cs = [], [], []
     both = in_band[fa] & in_band[fb]
@@ -98,10 +100,15 @@ def refine_borders(mesh, labels, cost, rings=4, validate=None, passes=1, progres
     stats = {"pairs": 0, "moved": 0, "rejected": 0, "faces_moved": 0}
     if len(adj) == 0:
         return labels, stats
-    G = coo_matrix((np.ones(2 * len(adj)), (np.r_[adj[:, 0], adj[:, 1]],
-                                           np.r_[adj[:, 1], adj[:, 0]])), shape=(F, F)).tocsr()
-    G.data[:] = 1.0
     scale = float(np.median(cost)) / 100.0 or 1e-12
+    cap = np.clip(np.round(cost / scale), 1, 10**6).astype(np.int64)
+    # face -> its adjacency rows, so each pair works on the rows around its two
+    # charts instead of the whole mesh (same rows in the same order, so the
+    # same band and the same cut -- it only skips rows that cannot matter)
+    inc_face = np.r_[adj[:, 0], adj[:, 1]]
+    o = np.argsort(inc_face, kind="stable")
+    inc_row = np.r_[np.arange(len(adj)), np.arange(len(adj))][o]
+    inc_ptr = np.searchsorted(inc_face[o], np.arange(F + 1))
 
     for p in range(passes):
         la, lb = labels[adj[:, 0]], labels[adj[:, 1]]
@@ -120,22 +127,32 @@ def refine_borders(mesh, labels, cost, rings=4, validate=None, passes=1, progres
                 progress((p + (k + 1) / len(pairs)) / passes)
             inA = labels == A
             inB = labels == B
-            la, lb = labels[adj[:, 0]], labels[adj[:, 1]]
+            ab = inA | inB
+            ab_ids = np.nonzero(ab)[0]
+            lens = inc_ptr[ab_ids + 1] - inc_ptr[ab_ids]
+            pos = np.repeat(inc_ptr[ab_ids] - np.cumsum(lens) + lens, lens) + np.arange(lens.sum())
+            rows = np.unique(inc_row[pos])                 # ascending = mesh order
+            sa_, sb_ = adj[rows, 0], adj[rows, 1]
+            la, lb = labels[sa_], labels[sb_]
             border = ((la == A) & (lb == B)) | ((la == B) & (lb == A))
             if not border.any():
                 continue
             band = np.zeros(F, dtype=bool)
-            band[adj[border, 0]] = True
-            band[adj[border, 1]] = True
-            ab = inA | inB
-            for _ in range(rings):
-                band |= (G @ band.astype(np.float64) > 0) & ab
+            band[sa_[border]] = True
+            band[sb_[border]] = True
+            inner = ab[sa_] & ab[sb_]
+            ia, ib = sa_[inner], sb_[inner]
+            for _ in range(rings):              # grow the band by one face ring inside A | B
+                grow = np.zeros(F, dtype=bool)
+                grow[ib[band[ia]]] = True
+                grow[ia[band[ib]]] = True
+                band |= grow
             core_a = inA & ~band
             core_b = inB & ~band
             if not core_a.any() or not core_b.any():
                 continue
             band_ids = np.nonzero(band)[0]
-            side = _min_cut(band_ids, core_a, core_b, adj, cost, scale)
+            side = _min_cut(band_ids, core_a, core_b, sa_, sb_, cap[rows])
             if side is None:
                 continue
             new_a_band = band_ids[side]

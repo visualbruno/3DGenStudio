@@ -29,6 +29,7 @@ from scipy.sparse import coo_matrix, csc_matrix
 from scipy.sparse.linalg import spsolve, splu, MatrixRankWarning
 
 from .metrics import triangle_frames, signed_uv_area, jacobians, singular_values, island_overlap
+from . import _native
 from . import topology as _topology
 
 
@@ -315,6 +316,12 @@ def _flatten(lv, lf, method="auto", arap_iters=4):
     can be flip-free and still fold its boundary back over its own interior,
     which a flip count never sees, so candidates are ranked on it too.
     """
+    # The C++ kernel (native/autouv) does all of the below in one call, ~6x
+    # faster; this Python code is the reference it mirrors and the fallback
+    # when the library is not built.
+    res = _native.flatten(lv, lf, method, arap_iters)
+    if res is not None:
+        return res
     candidates = []
     lscm_uv = None
     if method in ("auto", "lscm", "arap"):
@@ -397,6 +404,13 @@ def parameterize_chart(vertices, faces, face_ids, method="auto", arap_iters=4,
     chart can relax. Pairs that are not interior edges of the chart are
     ignored.
     """
+    # The C++ port (native/autouv/src/chart.cpp) runs this whole function --
+    # corner split, topology, disk cuts and every flattening -- in one call.
+    native = _native.parameterize_chart(
+        vertices, faces, face_ids, method=method, arap_iters=arap_iters,
+        vertex_weight=vertex_weight, make_disk=make_disk, fast=fast, cut_pairs=cut_pairs)
+    if native is not None:
+        return native
     lv0, lf0, uniq0 = _chart_local(vertices, faces, face_ids)
     info = {"method": None, "angle_d": None, "area_d": None, "flips": 0,
             "cut": "disk", "cut_edges": 0, "components": 1}

@@ -31,6 +31,7 @@ from scipy.sparse.csgraph import dijkstra
 
 from . import metrics as _metrics
 from . import param as _param
+from . import parallel as _parallel
 from .rejoin import _density_drift
 
 
@@ -184,13 +185,16 @@ def pelt_island(mesh, fids, flatten, vertex_weight=None, max_cuts=16, candidates
             if len(picked) >= width:
                 break
         best = None
+        trials = []
         for v in picked:
             path = [v]
             while pred[path[-1]] >= 0:
                 path.append(int(pred[path[-1]]))
             p = vids[np.asarray(path)]
-            trial = np.vstack([cuts, np.column_stack([p[:-1], p[1:]])])
-            r2 = flatten(fids, trial)
+            trials.append(np.vstack([cuts, np.column_stack([p[:-1], p[1:]])]))
+        # the candidates are independent: flatten them at once, judge in order
+        flats = _parallel.pmap(lambda tr: flatten(fids, tr), trials, pool="candidates")
+        for trial, r2 in zip(trials, flats):
             stats["tried"] += 1
             if r2[3].get("components", 1) != 1:
                 continue

@@ -1,6 +1,7 @@
 """End-to-end unwrap orchestrator."""
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -25,6 +26,7 @@ from . import repeats as _repeats
 from . import spin as _spin
 from . import symmetry as _symmetry
 from . import pelt as _pelt
+from . import parallel as _parallel
 
 
 def _split_disconnected(mesh, labels):
@@ -640,6 +642,7 @@ def unwrap(
         return out
 
     pelt_stats = {"islands": 0, "cuts": 0, "cut_edges": 0, "overlap_splits": 0}
+    pelt_lock = threading.Lock()      # charts are pelted on several threads
 
     def flatten_pelted(fids, depth=0):
         """One island per chart, opened with interior seams (autouv.pelt).
@@ -649,9 +652,10 @@ def unwrap(
         count wherever a layout without overlap exists.
         """
         res, _, ps = _pelt.pelt_island(mesh, fids, flatten, vertex_weight=vertex_weight)
-        pelt_stats["islands"] += 1
-        pelt_stats["cuts"] += ps["cuts"]
-        pelt_stats["cut_edges"] += ps["cut_edges"]
+        with pelt_lock:
+            pelt_stats["islands"] += 1
+            pelt_stats["cuts"] += ps["cuts"]
+            pelt_stats["cut_edges"] += ps["cut_edges"]
         info = res[3]
         if info["overlap"] <= _param.OVERLAP_TOL or depth >= 2 or len(fids) < 16:
             return [(fids, res)]
@@ -670,7 +674,8 @@ def unwrap(
                 best = (after, parts_)
         if best is None or best[0] >= 0.5 * before:
             return [(fids, res)]
-        pelt_stats["overlap_splits"] += 1
+        with pelt_lock:
+            pelt_stats["overlap_splits"] += 1
         out = []
         for p, r in best[1]:
             out.extend(flatten_pelted(p, depth + 1) if r[3]["overlap"] > _param.OVERLAP_TOL
@@ -717,9 +722,17 @@ def unwrap(
 
         work = []
         one_chart = flatten_pelted if part_islands else flatten_unfolded
-        for c in range(n0):
-            work.extend(one_chart(np.nonzero(labels == c)[0]))
-            report("parameterize", (c + 1) / n0)
+        # Charts are independent: flatten them on threads (autouv.parallel),
+        # collected in chart order so the result does not depend on timing.
+        # The mesh caches are filled first so no thread races to build them.
+        mesh.face_normals, mesh.face_areas, mesh.adjacency, mesh.components  # noqa: B018
+        order = np.argsort(labels, kind="stable")
+        bounds = np.searchsorted(labels[order], np.arange(n0 + 1))
+        per_chart = _parallel.pmap(
+            one_chart, [order[bounds[c]:bounds[c + 1]] for c in range(n0)], pool="charts",
+            on_done=lambda c: report("parameterize", (c + 1) / n0))
+        for pieces in per_chart:
+            work.extend(pieces)
         st["fold_splits"] = len(work) - n0
 
         # ---- slit or split islands that still flatten badly sheared ---------

@@ -80,6 +80,35 @@ jobs:
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I python-server/native/autoremesher/smoke_test.py
 
+      # Auto UV's C++ kernels (python-server/native/autouv): a shared library
+      # the Python service loads with ctypes, built per platform into the same
+      # python-server/bin/<platform>/. Without it Auto UV runs its Python code,
+      # several times slower; the smoke test makes a missing or broken build
+      # fail here instead of shipping silently slow.
+      - name: Build Auto UV kernels (Linux, glibc 2.28)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e AUTOUV_BUILD_DIR=/tmp/uvbuild quay.io/pypa/manylinux_2_28_x86_64 \
+            bash python-server/native/autouv/build.sh
+          echo "Highest glibc symbol needed:"
+          objdump -T python-server/bin/linux-x64/libautouv_native.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      - name: Build Auto UV kernels (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash python-server/native/autouv/build.sh
+          file python-server/bin/mac-*/libautouv_native.dylib
+
+      - name: Build Auto UV kernels (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call python-server\native\autouv\build.bat
+
+      - name: Smoke-test Auto UV kernels
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I python-server/native/autouv/smoke_test.py
+
       # sqlite3 is the one native Node module we ship. Compiled on the runner it
       # needs the runner's glibc (GLIBC_2.38 on ubuntu-24.04) and the backend
       # dies at launch on Ubuntu 22.04 / Debian 12 / a default WSL install:

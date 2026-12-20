@@ -34,6 +34,7 @@ import time
 import numpy as np
 
 from . import metrics as _metrics
+from . import parallel as _parallel
 from .postprocess import align_island
 
 
@@ -180,19 +181,16 @@ def rejoin_islands(mesh, work, flatten, flatten_fast=None, up_axis=None, keep_ro
         new_work = []
         new_island = []
         joined_round = 0
-        for k in order:
-            if time.time() - t0 > budget or stats["tried"] >= max_tries:
-                break
+
+        def evaluate(k):
+            """Decide one candidate pair: ("refused", None, None) or
+            ("joined", union, (res, su)). A pure function of the two islands,
+            which no join can change within a round -- so candidates can be
+            decided ahead, on threads, and applied in order."""
             a, b = int(key[k] // n), int(key[k] % n)
-            if a in used or b in used or locked[k]:
-                continue
             fa_, ra = work[a]
             fb_, rb = work[b]
             sa, sb = island[a], island[b]
-            pk = (ikey(fa_), ikey(fb_))
-            if pk in refused:
-                continue
-            stats["tried"] += 1
             union = np.sort(np.concatenate([fa_, fb_]))
             small = (min(sa[1], sb[1]) < tiny * total_area) or sa[3] or sb[3]
             crumb = min(sa[1], sb[1]) < tiny * total_area
@@ -247,17 +245,48 @@ def rejoin_islands(mesh, work, flatten, flatten_fast=None, up_axis=None, keep_ro
                 fres = flatten_fast(union)
                 _, why = judge(fres)
                 if why in ("shear", "torn", "box"):
-                    refused.add(pk)
-                    continue
+                    return "refused", None, None
             res = flatten(union)
             su, why = judge(res)
             if su is None:
-                refused.add(pk)
-                continue
-            used.update((a, b))
-            new_work.append((union, res))
-            new_island.append(su)
-            joined_round += 1
+                return "refused", None, None
+            return "joined", union, (res, su)
+
+        # Walk the candidates in order. Each step decides the next few still
+        # eligible ones at once (on threads when the native kernels are
+        # loaded), then applies them strictly in order: a pair whose island
+        # an earlier pair of the batch has just taken is skipped, exactly as
+        # the one-at-a-time loop would. So the joins do not depend on threads.
+        batch_size = 2 * _parallel.workers() if _parallel.enabled() else 1
+        pos, stop = 0, False
+        while pos < len(order) and not stop:
+            batch = []
+            while pos < len(order) and len(batch) < batch_size:
+                k = order[pos]
+                pos += 1
+                a, b = int(key[k] // n), int(key[k] % n)
+                if a in used or b in used or locked[k]:
+                    continue
+                if (ikey(work[a][0]), ikey(work[b][0])) in refused:
+                    continue
+                batch.append(k)
+            decided = _parallel.pmap(evaluate, batch, pool="candidates")
+            for k, (verdict, union, payload) in zip(batch, decided):
+                if time.time() - t0 > budget or stats["tried"] >= max_tries:
+                    stop = True
+                    break
+                a, b = int(key[k] // n), int(key[k] % n)
+                if a in used or b in used:
+                    continue
+                stats["tried"] += 1
+                if verdict == "refused":
+                    refused.add((ikey(work[a][0]), ikey(work[b][0])))
+                    continue
+                res, su = payload
+                used.update((a, b))
+                new_work.append((union, res))
+                new_island.append(su)
+                joined_round += 1
         if joined_round == 0:
             break
         keep = [i for i in range(len(work)) if i not in used]
