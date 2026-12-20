@@ -607,15 +607,60 @@ function materializeLock({ appRoot, build, manifest, installDir, venvDir }) {
   // A local path becomes a file:// URL for pip; encode it so spaces and the "#"
   // in a folder name like "CUDA 13.1" survive (an unencoded "#" would truncate
   // the URL at the fragment).
-  const nodeDirUrl = pathToFileUrl(path.join(installDir, 'custom_nodes'));
-  const out = text
-    .replace(/\$\{NODE_DIR\}/g, nodeDirUrl)
-    .replace(/\$\{WHEEL_HOST\}/g, wheelHost);
+  const out = expandPlaceholders(text, { installDir, wheelHost });
 
   const dest = path.join(venvDir, 'comfyui-lock.txt');
   fs.mkdirSync(venvDir, { recursive: true });
   fs.writeFileSync(dest, out);
   return dest;
+}
+
+function expandPlaceholders(text, { installDir, wheelHost }) {
+  const nodeDirUrl = pathToFileUrl(path.join(installDir, 'custom_nodes'));
+  return String(text)
+    .replace(/\$\{NODE_DIR\}/g, nodeDirUrl)
+    .replace(/\$\{WHEEL_HOST\}/g, wheelHost);
+}
+
+// Packages a build tries AFTER the lock, one at a time, where a failure is
+// logged and the install carries on (manifest builds[].optionalPackages). For
+// optional features whose wheel lives somewhere we do not control: in the lock,
+// one dead host fails the whole --no-deps install. natten is the case that
+// forced this: the Linux wheel came from https://whl.natten.org, which went 404
+// in Dec 2026 and took every Linux install down with it, for a package only the
+// Pixal3D-T model uses.
+//
+// Each entry: { name, feature?, requirement, findLinks?, env?, noBuildIsolation?,
+// note?, fallbacks?: [same attempt fields] }. The attempts run in order until one
+// succeeds. The names also belong in manifest.excludePackages, so a regenerated
+// lock leaves them out and an update never removes them as orphans.
+//
+// natten's fallback is a source build from PyPI with the GPU HIDDEN
+// (CUDA_VISIBLE_DEVICES=""): its setup.py compiles the CUDA kernels whenever
+// torch.cuda.is_available(), which needs CMake + nvcc that a normal machine lacks,
+// and fails. With no GPU in sight it builds in seconds without them, and at
+// runtime it uses torch's Flex Attention instead (slower, more VRAM on large
+// inputs, but it works - measured on an RTX 3080 in WSL, 2026-12-20).
+// noBuildIsolation because setup.py imports torch, which must be the venv's.
+async function installOptionalPackages({ uv, vp, build, manifest, installDir, onLine }) {
+  const wheelHost = String(manifest.wheelHost || '').replace(/\/+$/, '');
+  const expand = (s) => expandPlaceholders(s, { installDir, wheelHost });
+  for (const pkg of build.optionalPackages || []) {
+    let ok = false;
+    for (const attempt of [pkg, ...(pkg.fallbacks || [])]) {
+      if (attempt !== pkg && onLine) onLine(`Trying the fallback for ${pkg.name}: ${attempt.note || attempt.requirement}\n`);
+      const args = ['pip', 'install', '--python', vp, '--no-deps', expand(attempt.requirement)];
+      if (attempt.findLinks) args.push('--find-links', expand(attempt.findLinks));
+      if (attempt.noBuildIsolation) args.push('--no-build-isolation');
+      const env = attempt.env ? { ...process.env, ...attempt.env } : undefined;
+      const r = await runStream(uv, args, { onLine, env });
+      if (r.code === 0) { ok = true; break; }
+    }
+    if (!ok && onLine) {
+      onLine(`Note: optional package ${pkg.name} could not be installed; `
+        + `${pkg.feature || 'the feature that needs it'} will not be available. The rest of the install is unaffected.\n`);
+    }
+  }
 }
 
 function pathToFileUrl(p) {
@@ -1000,6 +1045,7 @@ async function setupComfyUI({ uv, appRoot, installDir, dataDir, venvDir, appVers
   phase('Installing ComfyUI dependencies', 0.6);
   const lockPath = materializeLock({ appRoot, build, manifest, installDir, venvDir });
   await installLockFile({ uv, vp, lockPath, onLine: log });
+  await installOptionalPackages({ uv, vp, build, manifest, installDir, onLine: log });
 
   phase('Checking OpenCV', 0.9);
   await enforceSingleOpenCV({ uv, venvDir, lockPath, onLine: log });
@@ -1363,6 +1409,10 @@ async function updateComfyUI({ uv, appRoot, installDir, dataDir, venvDir, appVer
     await installLockFile({ uv, vp, lockPath, onLine: log });
     await reinstallNodeWheels({ uv, vp, lockPath, packs: changedPacks.map((n) => n.name), onLine: log });
   }
+  // On any update that does work, not only when the lock changed: this is how an
+  // install that could not get an optional package (host down at the time)
+  // picks it up later. Costs nothing when it is already there - uv audits it.
+  await installOptionalPackages({ uv, vp, build, manifest, installDir, onLine: log });
 
   if (p.orphans.length) {
     phase('Removing unused packages', 0.84);
@@ -1565,4 +1615,5 @@ module.exports = {
   materializeLock,
   verifyHostedWheels,
   enforceSingleOpenCV,
+  installOptionalPackages,
 };

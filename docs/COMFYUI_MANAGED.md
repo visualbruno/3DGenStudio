@@ -259,11 +259,21 @@ A third field, `excludePackages`, drops a package from the generated lock
 entirely. Use it for something optional that has no publishable wheel — otherwise
 every install would depend on hosting a wheel nothing needs.
 
+A fourth, per build, `builds[].optionalPackages`, installs a package AFTER the
+lock, one at a time, and only logs a note if it fails: `{ name, feature?,
+requirement, findLinks?, env?, noBuildIsolation?, note?, fallbacks? }`, with the
+same `${NODE_DIR}` / `${WHEEL_HOST}` placeholders as the lock. `fallbacks` is a
+list of further attempts with the same fields, tried in order until one works. Use it for an optional package whose wheel lives on a
+host we don't control: inside the lock, one dead host fails the whole `--no-deps`
+install. List the name in `excludePackages` too, so a regenerated lock leaves it
+out and an update never removes it as an orphan. An update that does any work
+retries these, so an install that missed one picks it up later.
+
 Currently classified optional, with the evidence:
 
 | Package | Why it's optional |
 | :--- | :--- |
-| `natten` | Only the `TencentARC/Pixal3D-T` model needs it. Nothing in ComfyUI-Trellis2 imports it; `transformers` declares it as an *extra*, not a dependency. No bundled workflow uses that model. Kept in the Windows lock because the wheel ships inside the Trellis2 repo and costs nothing. |
+| `natten` | Only the `TencentARC/Pixal3D-T` model needs it. Nothing in ComfyUI-Trellis2 imports it; `transformers` declares it as an *extra*, not a dependency. No bundled workflow uses that model. In `optionalPackages` for both builds: Windows installs the wheel that ships inside the Trellis2 repo; Linux installs `natten-0.21.6+torch2110cu128-cp313-cp313-linux_x86_64.whl` (370 MB, glibc 2.14) straight from the [NATTEN GitHub release](https://github.com/SHI-Labs/NATTEN/releases/tag/v0.21.6). It used to sit in the Linux lock with `--find-links https://whl.natten.org`, and when that host went 404 (Dec 2026, NATTEN's docs still point at it) every Linux install failed. Fallback on both: `natten==0.21.6` from PyPI, built with `CUDA_VISIBLE_DEVICES=""` and `--no-build-isolation`. Its setup.py compiles the CUDA kernels whenever torch sees a GPU, which needs CMake + nvcc and fails on a normal machine; with the GPU hidden it builds in seconds and runs on torch's Flex Attention (unfused: slower, more VRAM on large inputs). Verified on an RTX 3080 under WSL. |
 | `custom_rasterizer` | In-function import (`mesh_render.py:161`, Hy 2.1 `MeshRender.py:373`) on the Hunyuan **texture-paint** path. The bundled Hunyuan workflows are "Gen Mesh Only" and never reach it; the node packs load fine without it. |
 | `mesh_inpaint_processor` | Wrapped in `try/except` (Hy 2.1 `MeshRender.py:36`). |
 | `udf_ext` | Nothing in the tree imports it by name. |
@@ -535,12 +545,25 @@ ComfyUI at the same pins the manifest ships. It differs from Windows in three wa
 that are all deliberate:
 
 - **torch 2.11.0+cu128, not 2.10.0+cu130.** ComfyUI-Trellis2's Linux cp313 wheels
-  are built for torch 2.11 (`wheels/Linux/Torch2110/`), and the lock has to agree
-  with the wheels rather than with the other platform.
+  are built for torch 2.11, and the lock has to agree with the wheels rather than
+  with the other platform. The lock uses `wheels/Linux/Torch2110/CUDA 12.8/`, NOT
+  the wheels directly in `Torch2110/`: those are CUDA **13.0** builds (link
+  `libcudart.so.13`) made with GCC 13+ (`CXXABI_1.3.15`). On a clean Ubuntu 22.04
+  they fail the verify step with `libcudart.so.13: cannot open shared object file`,
+  and even with that found, with `CXXABI_1.3.15 not found`. A reference machine
+  with a system CUDA 13 toolkit hides both. The `CUDA 12.8` set (cumesh, flex_gemm,
+  nvdiffrast, o_voxel; Dec 2026) was built on Ubuntu 22.04 (GCC 11.4, CUDA 12.8,
+  `TORCH_CUDA_ARCH_LIST="8.0;8.6;10.0;12.0+PTX"`, same arches as the 13.0 set) from
+  visualbruno/CuMesh, FlexGEMM, TRELLIS.2/o-voxel and NVlabs/nvdiffrast v0.4.0;
+  CuMesh also needs Eigen 3.4.0 cloned into `third_party/cubvh/third_party/eigen`.
+  They need at most glibc 2.34 / `CXXABI_1.3.11`. When regenerating the Linux lock,
+  install these into the reference env: the generator records whichever file
+  each wheel was installed from.
 - **`triton` instead of `triton-windows`.** This matters more than the name
   suggests — see the toolchain note below.
-- **`custom_rasterizer` and `natten` are absent.** Both are classified optional, so
-  the install still succeeds; nothing needs building for cp313/torch-2.11.
+- **`custom_rasterizer` is absent** (optional, so the install still succeeds;
+  nothing needs building for cp313/torch-2.11). `natten` is installed after the lock
+  from its GitHub release wheel, or built from PyPI without CUDA kernels if that fails.
 
 `flash_attention_linux.txt` carries the matching
 `2.11.0;12.8.0;…flash_attn-2.8.3+cu128torch2.11-cp313…` row. That table is shared

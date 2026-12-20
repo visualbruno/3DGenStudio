@@ -116,7 +116,6 @@ msvc_runtime==14.51.36231
 multidict==7.3.0
 mypy_extensions==1.2.0
 narwhals==2.31.0
-NATTEN @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Windows/Torch2100/CUDA%2013.1/natten-0.21.6-cp313-cp313-win_amd64.whl
 nbformat==5.11.1
 nest-asyncio==1.6.0
 networkx==3.7

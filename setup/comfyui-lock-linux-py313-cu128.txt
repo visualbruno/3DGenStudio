@@ -56,7 +56,7 @@ cudavoxelize @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/linux/cudavoxelize-0.1.0+t
 cuda-bindings==12.9.4
 cuda-pathfinder==1.6.0
 cuda-toolkit==12.8.1
-cumesh @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/cumesh-1.0-cp313-cp313-linux_x86_64.whl
+cumesh @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/CUDA%2012.8/cumesh-1.0-cp313-cp313-linux_x86_64.whl
 cumm-cu128==0.9.1
 cycler==0.12.1
 dash==4.4.1
@@ -78,7 +78,7 @@ fla-core==0.5.2
 flash-linear-attention==0.5.2
 Flask==3.1.3
 flatbuffers==25.12.19
-flex_gemm @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/flex_gemm-1.0.0-cp313-cp313-linux_x86_64.whl
+flex_gemm @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/CUDA%2012.8/flex_gemm-1.0.0-cp313-cp313-linux_x86_64.whl
 fonttools==4.63.0
 frozenlist==1.8.0
 fsspec==2026.7.0
@@ -142,7 +142,7 @@ networkx==3.6.1
 ninja==1.13.2
 numba==0.66.0
 numpy==2.4.6
-nvdiffrast @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/nvdiffrast-0.4.0-cp313-cp313-linux_x86_64.whl
+nvdiffrast @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/CUDA%2012.8/nvdiffrast-0.4.0-cp313-cp313-linux_x86_64.whl
 nvidia-arch==8.0.0
 nvidia-cublas==13.1.0.3
 nvidia-cublas-cu12==12.8.4.1
@@ -174,7 +174,7 @@ nvidia-nvshmem-cu12==3.4.5
 nvidia-nvshmem-cu13==3.4.5
 nvidia-nvtx==13.0.85
 nvidia-nvtx-cu12==12.8.90
-o_voxel @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/o_voxel-0.0.1-cp313-cp313-linux_x86_64.whl
+o_voxel @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Linux/Torch2110/CUDA%2012.8/o_voxel-0.0.1-cp313-cp313-linux_x86_64.whl
 omegaconf==2.3.1
 onnxruntime==1.28.0
 onnxruntime-gpu==1.28.0
@@ -279,5 +279,3 @@ yapf==0.43.0
 yarl==1.24.5
 zipp==4.1.0
 zstandard==0.25.0
---find-links https://whl.natten.org
-natten==0.21.6+torch2110cu128
