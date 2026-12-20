@@ -19,6 +19,7 @@ attrs==26.1.0
 av==19.1.0
 blake3==1.0.12
 blinker==1.9.0
+ccimport==0.4.4
 certifi==2026.11.20
 cffi==2.1.1
 chardet==7.7.0
@@ -47,6 +48,7 @@ contourpy==1.4.0
 cryptography==51.0.1
 cudavoxelize @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/windows/cudavoxelize-0.1.0+torch2.10.cu130-cp313-cp313-win_amd64.whl
 cumesh @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Windows/Torch2100/CUDA%2013.1/cumesh-0.0.1-cp313-cp313-win_amd64.whl
+cumm-cu130==0.9.1
 cycler==0.12.1
 dash==4.5.2
 dataclasses-json==0.6.7
@@ -58,6 +60,7 @@ executing==2.3.0
 fastjsonschema==2.22.3
 filelock==4.6.1
 fillhole_cpp @ ${NODE_DIR}/ComfyUI-Direct3D-V3/wheels/windows/fillhole_cpp-0.1.0+torch2.10.cu130-cp313-cp313-win_amd64.whl
+fire==0.7.1
 Flask==3.1.3
 flatbuffers==26.12.11
 flex_gemm @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Windows/Torch2100/CUDA%2013.1/flex_gemm-1.0.0-cp313-cp313-win_amd64.whl
@@ -97,6 +100,7 @@ kernels==0.19.1
 kiwisolver==1.5.1
 kornia==0.9.2
 kornia_rs==0.2.0
+lark==1.3.1
 lazy-importer==0.1.0
 lazy-loader==0.6
 llvmlite==0.50.0
@@ -120,15 +124,18 @@ nbformat==5.11.1
 nest-asyncio==1.6.0
 networkx==3.7
 nh3==0.3.8
+ninja==1.13.2
 numba==0.68.1
 numpy==2.5.5
 nvdiffrast @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Windows/Torch2100/CUDA%2013.1/nvdiffrast-0.4.0-cp313-cp313-win_amd64.whl
+nvidia-arch==8.0.0
 o_voxel @ ${NODE_DIR}/ComfyUI-Trellis2/wheels/Windows/Torch2100/CUDA%2013.1/o_voxel-0.0.1-cp313-cp313-win_amd64.whl
 omegaconf==2.3.1
 onnxruntime-gpu==1.32.0
 opencv-contrib-python==5.0.0.93
 packaging==26.4
 parso==0.8.8
+pccm==0.4.16
 pillow==13.0.0
 platformdirs==4.15.1
 plotly==7.2.0
@@ -177,9 +184,11 @@ shellingham==1.5.4
 simpleeval==1.0.8
 smmap==5.0.3
 spandrel==0.4.2
+spconv-cu130==2.4.1
 SQLAlchemy==2.1.10
 stack-data==0.6.3
 sympy==1.14.0
+termcolor==3.4.0
 threadpoolctl==3.8.0
 tifffile==2026.12.12
 timm==1.0.32
