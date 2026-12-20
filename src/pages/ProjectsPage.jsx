@@ -38,7 +38,8 @@ const CHANGE_LOG_ENTRIES = [
 			'New: CLI',
 			'ComfyUI Settings: Startup parameters',
 			'ComfyUI: Added a Clear Memory button',
-			'Workspace: Can select AI model/effort'
+			'Workspace: Can select AI model/effort',
+			'Fixed Linux installation'
     ]
   },
   {
