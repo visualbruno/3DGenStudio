@@ -221,9 +221,19 @@ def pack_boxes(islands, resolution=1024, padding_texels=4, rotate=True):
 # resolution: on the car (15869) 512 packed as tightly as 1024 at a quarter of
 # the cost, 256 lost 1-2 points of coverage.
 _SEARCH = 512
-# Past this many islands the box packer is used: the shape search costs one
-# FFT per island and turn, and such meshes are mostly crumbs that boxes fit fine.
+# Past this many islands the box packer is used. In Python the shape search
+# costs an FFT per island and turn, so it stops at 400; the C++ placement
+# (autouv._native) packs a fragmented 100k-face truck's 1,648 islands in ~5 s
+# for 54% coverage instead of the boxes' 38%, so with it the limit is higher.
 _MAX_SHAPE_ISLANDS = 400
+_MAX_SHAPE_ISLANDS_NATIVE = 3000
+# fill_space is skipped past this many islands: every grown island is a binary
+# search of whole packings (the truck: 29 s for half a point of coverage).
+_MAX_FILL_ISLANDS = 400
+
+
+def _max_shape_islands():
+    return _MAX_SHAPE_ISLANDS_NATIVE if _native.available() else _MAX_SHAPE_ISLANDS
 # fill_space: an island may get at most this many times the uniform scale.
 _FILL_CAP = 2.0
 # fill_space: at most this many of the biggest islands are frozen in turn (one
@@ -551,7 +561,7 @@ def pack_shapes(islands, faces, resolution=1024, padding_texels=4, rotate=True,
                     sh.diagonal = False
     s0, placed = found
     weights = np.ones(len(shapes))
-    if fill_space and len(shapes) > 1:
+    if fill_space and 1 < len(shapes) <= _MAX_FILL_ISLANDS:
         weights, placed = _fill_space(shapes, s0, placed, turns, n, pad)
 
     # Fit the layout to the square, leaving half a gap at the borders.
@@ -577,7 +587,7 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
 
     ``faces`` (one (F,3) array of local vertex ids per island) enables the
     shape packer; without them, with ``shapes=False`` or with more than
-    ``_MAX_SHAPE_ISLANDS`` islands, the box packer runs.
+    ``_max_shape_islands()`` islands, the box packer runs.
 
     Returns ``(packed_islands, fill_ratio, info)``: ``fill_ratio`` is the share
     of the square covered by island bounding boxes (the triangles cover less:
@@ -588,7 +598,7 @@ def pack(islands, faces=None, resolution=1024, padding_texels=4, rotate=True,
     """
     boxed, box_fill = pack_boxes(islands, resolution, padding_texels, rotate)
     info = {"method": "boxes", "scale_gain": 1.0, "scale_gain_max": 1.0, "diagonal_islands": 0}
-    if not islands or not shapes or faces is None or len(islands) > _MAX_SHAPE_ISLANDS:
+    if not islands or not shapes or faces is None or len(islands) > _max_shape_islands():
         return boxed, box_fill, info
 
     # the box packer's scale (UV units per island unit), from the biggest island

@@ -112,7 +112,9 @@ const REPAIR_OPTIONS = {
   preserve_uv: z.boolean().default(true).describe('Repair surgically so UVs (and therefore the texture) survive: only the faces forming the defect are touched. Turn off to fall back to the pymeshlab rebuild, which is more aggressive on badly broken meshes but welds across UV seams and DISCARDS ALL UVs.'),
   close_holes: z.boolean().default(true).describe('Close the small holes that face removal opens (also runs a trimesh fill pass).'),
   max_hole_size: z.number().int().min(0).max(5000).default(30).describe('Largest hole (in boundary edges) to close; bigger openings are left intact.'),
-  weld: z.boolean().default(true).describe('Weld coincident vertices by position before repairing. Ignored when preserve_uv is on — welding is what destroys UV seams.')
+  weld: z.boolean().default(true).describe('Weld coincident vertices by position before repairing. Ignored when preserve_uv is on — welding is what destroys UV seams.'),
+  remove_small_pieces: z.boolean().default(false).describe('First delete every floating piece with fewer than min_piece_faces faces (the crumbs AI generators scatter around a model). Whole pieces only, so UVs survive; the biggest piece is always kept.'),
+  min_piece_faces: z.number().int().min(1).max(1000000).default(20).describe('Pieces with fewer faces than this are removed when remove_small_pieces is on.')
 };
 
 // Mirrors ConvertOptions in python-server/app/schemas.py.

@@ -8149,9 +8149,14 @@ export default function MeshEditorPage() {
   // would succeed having changed nothing.
   const handleCleanNonManifold = useCallback(() => {
     const openEdgesOnly = !(watertightResult?.nonManifoldEdges > 0)
-    const options = openEdgesOnly
+    let options = openEdgesOnly
       ? { ...repairOptions, method: 'remove', close_holes: true }
       : repairOptions
+    // Nothing but small floating pieces to fix: the button is "Remove Small
+    // Pieces", so it removes them whatever the toggle says.
+    if (openEdgesOnly && !(watertightResult?.boundaryEdges > 0)) {
+      options = { ...options, remove_small_pieces: true }
+    }
     runMeshTool(runRepairService, options, {
       setRunning: setRepairRunning,
       setResult: setRepairResult,
@@ -8173,6 +8178,9 @@ export default function MeshEditorPage() {
         }
         if (before.boundary_edges != null && after.boundary_edges != null) {
           rows.push({ label: 'Open edges', value: `${before.boundary_edges} → ${after.boundary_edges}` })
+        }
+        if (t.removed_pieces > 0) {
+          rows.push({ label: 'Floating pieces removed', value: `${t.removed_pieces} (${t.removed_piece_faces} faces)` })
         }
         if (t.removed_faces != null) rows.push({ label: 'Faces removed', value: t.removed_faces })
         if (t.detached_faces) rows.push({ label: 'Faces detached', value: t.detached_faces })

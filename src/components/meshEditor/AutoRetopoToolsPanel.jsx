@@ -37,12 +37,21 @@ export default function AutoRetopoToolsPanel({
   // away (MeshEditorPage forces them for this case).
   const hasNonManifold = watertight?.nonManifoldEdges > 0
   const hasOpenEdges = watertight?.boundaryEdges > 0
+  // Floating pieces smaller than the threshold (the biggest piece is never
+  // counted: the repair always keeps it). pieceSizes is sorted biggest first.
+  const pieceSizes = watertight?.pieceSizes || []
+  const minPieceFaces = repairOptions?.min_piece_faces ?? 20
+  const smallPieces = pieceSizes.slice(1).filter(n => n < minPieceFaces)
+  const smallPieceFaces = smallPieces.reduce((sum, n) => sum + n, 0)
+  const hasSmallPieces = smallPieces.length > 0
   const repairLabel = hasNonManifold
     ? (hasOpenEdges ? 'Repair Topology' : 'Clean Non-Manifold Edges')
-    : 'Close Open Edges'
+    : hasOpenEdges ? 'Close Open Edges' : 'Remove Small Pieces'
   const repairTitle = hasNonManifold
     ? 'Resolve non-manifold edges directly (weld, drop duplicate faces, remove/split the offending faces, close small holes) without a full retopo'
-    : 'Seal the open boundary loops by triangulating them in place, without a full retopo'
+    : hasOpenEdges
+      ? 'Seal the open boundary loops by triangulating them in place, without a full retopo'
+      : 'Delete the small floating pieces, keeping UVs and texture on everything else'
 
   const watertightLabel = () => {
     if (watertight.watertight) return 'Mesh is already watertight — no need to build a shell.'
@@ -83,7 +92,14 @@ export default function AutoRetopoToolsPanel({
           </div>
         )}
 
-        {watertight && !watertightChecking && (hasNonManifold || hasOpenEdges) && (
+        {watertight && !watertightChecking && pieceSizes.length > 1 && (
+          <span className="mesh-editor-panel__hint">
+            {pieceSizes.length} separate pieces
+            {hasSmallPieces ? `, ${smallPieces.length} of them under ${minPieceFaces} faces (${smallPieceFaces} faces in all)` : ''}.
+          </span>
+        )}
+
+        {watertight && !watertightChecking && (hasNonManifold || hasOpenEdges || hasSmallPieces) && (
           <>
             <button
               type="button"
@@ -97,6 +113,15 @@ export default function AutoRetopoToolsPanel({
             </button>
             {repairOptions && (
               <>
+                <ToggleField label="Remove small floating pieces" value={repairOptions.remove_small_pieces}
+                  onChange={v => setRepairOption('remove_small_pieces', v)} disabled={fieldsDisabled || repairRunning}
+                  hint="First delete every separate piece smaller than the limit below: the crumbs AI generators scatter around a model, each of which otherwise becomes its own UV island. Whole pieces only, so UVs and texture survive on the rest; the biggest piece is always kept" />
+                <NumberField label="Smaller than (faces)" min={1} max={1000000} step={1}
+                  value={repairOptions.min_piece_faces} onChange={v => setRepairOption('min_piece_faces', v)}
+                  disabled={fieldsDisabled || repairRunning || !repairOptions.remove_small_pieces}
+                  hint={hasSmallPieces
+                    ? `${smallPieces.length} piece${smallPieces.length === 1 ? '' : 's'} (${smallPieceFaces} faces) would be removed`
+                    : 'No piece is that small'} />
                 <ToggleField label="Keep UVs and texture" value={repairOptions.preserve_uv}
                   onChange={v => setRepairOption('preserve_uv', v)} disabled={fieldsDisabled || repairRunning}
                   hint="Repair only the faces that form the defect, leaving every other vertex — and its UV — untouched. Uncheck only if the mesh is too broken for that: the fallback rebuilds the mesh and discards all UVs (and the texture with them)." />
@@ -126,12 +151,14 @@ export default function AutoRetopoToolsPanel({
                       hint="Seal the small holes that face removal opens (uncheck to leave them and guarantee no new non-manifold edges)" />
                   </>
                 )}
-                <NumberField label="Max hole size" min={0} max={5000} step={1}
-                  value={repairOptions.max_hole_size} onChange={v => setRepairOption('max_hole_size', v)}
-                  disabled={fieldsDisabled || repairRunning
-                    || (hasNonManifold && (!repairOptions.close_holes || repairOptions.method === 'split'))}
-                  hint="Largest hole (in edges) to close; bigger openings are left intact" />
-                {!hasNonManifold && (
+                {(hasNonManifold || hasOpenEdges) && (
+                  <NumberField label="Max hole size" min={0} max={5000} step={1}
+                    value={repairOptions.max_hole_size} onChange={v => setRepairOption('max_hole_size', v)}
+                    disabled={fieldsDisabled || repairRunning
+                      || (hasNonManifold && (!repairOptions.close_holes || repairOptions.method === 'split'))}
+                    hint="Largest hole (in edges) to close; bigger openings are left intact" />
+                )}
+                {!hasNonManifold && hasOpenEdges && (
                   <span className="mesh-editor-panel__hint">
                     Each boundary loop is triangulated where it lies — no vertex moves, so the UVs (and
                     the texture) survive. A loop longer than the limit above is left open on purpose: a

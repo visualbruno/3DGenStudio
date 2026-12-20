@@ -1116,8 +1116,20 @@ export function getGeometryWatertight(geometry) {
   const indices = geometry.index.array
   const canonicalOfVertex = buildCanonicalVertexIds(geometry)
 
-  const edgeCounts = new Map()
+  // One map value per edge: (first face) * 4 + min(face count, 3). The face
+  // joins every later face on that edge into one piece; 3 stands for "more
+  // than two" (non-manifold).
+  const edgeInfo = new Map()
   const faceCount = indices.length / 3
+  const parent = new Int32Array(faceCount)
+  for (let f = 0; f < faceCount; f += 1) parent[f] = f
+  const find = x => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]]
+      x = parent[x]
+    }
+    return x
+  }
   for (let f = 0; f < faceCount; f += 1) {
     const a = canonicalOfVertex[indices[f * 3]]
     const b = canonicalOfVertex[indices[f * 3 + 1]]
@@ -1127,21 +1139,42 @@ export function getGeometryWatertight(geometry) {
       const [s, t] = edges[e]
       if (s === t) continue // degenerate edge
       const key = s < t ? `${s}:${t}` : `${t}:${s}`
-      edgeCounts.set(key, (edgeCounts.get(key) || 0) + 1)
+      const info = edgeInfo.get(key)
+      if (info === undefined) {
+        edgeInfo.set(key, f * 4 + 1)
+      } else {
+        const count = info % 4
+        if (count < 3) edgeInfo.set(key, info + 1)
+        const ra = find(f)
+        const rb = find((info - count) / 4)
+        if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb)
+      }
     }
   }
 
   let boundaryEdges = 0
   let nonManifoldEdges = 0
-  edgeCounts.forEach(count => {
+  edgeInfo.forEach(info => {
+    const count = info % 4
     if (count === 1) boundaryEdges += 1
     else if (count > 2) nonManifoldEdges += 1
   })
+
+  // Edge-connected pieces (vertices at one position count as one, as for the
+  // edges above -- the same rule the Repair service uses to remove them),
+  // biggest first.
+  const sizeOf = new Map()
+  for (let f = 0; f < faceCount; f += 1) {
+    const r = find(f)
+    sizeOf.set(r, (sizeOf.get(r) || 0) + 1)
+  }
+  const pieceSizes = [...sizeOf.values()].sort((x, y) => y - x)
 
   return {
     watertight: faceCount > 0 && boundaryEdges === 0 && nonManifoldEdges === 0,
     boundaryEdges,
     nonManifoldEdges,
+    pieceSizes,
   }
 }
 

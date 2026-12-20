@@ -424,6 +424,55 @@ def _repair_preserving_uv(mesh: trimesh.Trimesh, options: RepairOptions,
     return out, stats
 
 
+def piece_sizes(vertices, faces) -> tuple[np.ndarray, np.ndarray]:
+    """``(piece_of_face, faces_per_piece)``: the edge-connected pieces of a mesh,
+    with vertices at the same position counted as one (a UV seam does not
+    separate anything; the editor's watertight check uses the same rule)."""
+    F = np.asarray(faces, dtype=np.int64)
+    if len(F) == 0:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    canon = _canonical_ids(vertices)
+    wf = canon[F]
+    e = np.sort(np.concatenate([wf[:, [0, 1]], wf[:, [1, 2]], wf[:, [2, 0]]]), axis=1)
+    owner = np.tile(np.arange(len(F)), 3)
+    ok = e[:, 0] != e[:, 1]                      # a collapsed edge joins nothing
+    if not ok.any():
+        piece = np.arange(len(F))
+        return piece, np.ones(len(F), np.int64)
+    _, eid = np.unique(e[ok], axis=0, return_inverse=True)
+    n, m = len(F), int(eid.max()) + 1
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    g = coo_matrix((np.ones(int(ok.sum())), (owner[ok], n + np.asarray(eid).ravel())), shape=(n + m, n + m))
+    _, lab = connected_components(g, directed=False)
+    _, piece = np.unique(lab[:n], return_inverse=True)
+    piece = np.asarray(piece).ravel()
+    return piece, np.bincount(piece)
+
+
+def remove_small_pieces(mesh: trimesh.Trimesh, min_faces: int):
+    """Drop every floating piece with fewer than ``min_faces`` faces.
+
+    AI generators (and their "refine" passes) scatter crumbs around a model:
+    a refined truck came back as 524 pieces, 400 of them under 20 faces. Each
+    one becomes its own UV island and texture bake target, and none of them
+    is part of the model. Only whole pieces go, so every kept face keeps its
+    vertices, UVs and material. The biggest piece is always kept, however
+    small. Returns ``(mesh, pieces_removed, faces_removed)``.
+    """
+    piece, sizes = piece_sizes(mesh.vertices, mesh.faces)
+    if len(sizes) <= 1:
+        return mesh, 0, 0
+    small = sizes < int(min_faces)
+    small[int(np.argmax(sizes))] = False
+    if not small.any():
+        return mesh, 0, 0
+    keep = ~small[piece]
+    out = mesh.copy()
+    out.update_faces(keep)
+    return out, int(small.sum()), int((~keep).sum())
+
+
 def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
                progress=None) -> tuple[trimesh.Trimesh, dict, None]:
     def emit(stage, frac, msg=""):
@@ -432,6 +481,13 @@ def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
 
     emit("analyze", 0.05, "Analyzing topology…")
     before = topology_counts(mesh.vertices, mesh.faces)
+
+    pieces_removed = piece_faces_removed = 0
+    if options.remove_small_pieces:
+        emit("pieces", 0.1, "Removing small floating pieces…")
+        mesh, pieces_removed, piece_faces_removed = remove_small_pieces(
+            mesh, int(options.min_piece_faces))
+    piece_stats = {"removed_pieces": pieces_removed, "removed_piece_faces": piece_faces_removed}
 
     # Default path: surgical, UV-preserving. Only the faces that form the defect
     # are touched, so a textured mesh keeps its texture. The pymeshlab rebuild
@@ -447,6 +503,7 @@ def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
             "removed_faces": int(before["faces"] - after["faces"]),
             "method": options.method,
             "preserve_uv": True,
+            **piece_stats,
             **tool_stats,
         }, None
 
@@ -546,6 +603,7 @@ def run_repair(mesh: trimesh.Trimesh, options: RepairOptions,
         "method": options.method,
         "preserve_uv": False,
         "uv_preserved": False,
+        **piece_stats,
     }
     if sweep is not None:
         stats["sweep_removed_faces"] = int(sweep["removed_nonmanifold"] + sweep["removed_duplicate"]

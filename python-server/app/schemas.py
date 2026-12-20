@@ -244,6 +244,13 @@ class RepairOptions(BaseModel):
                        description="Weld coincident vertices by position before repairing (matches the editor's check). "
                                    "Ignored when preserve_uv is on — that path welds only as an analysis view and "
                                    "never writes the merge back, since welding is what destroys UV seams.")
+    remove_small_pieces: bool = Field(default=False,
+                                      description="First delete every floating piece (edge-connected, vertices at the "
+                                                  "same position counted as one) with fewer than min_piece_faces faces: "
+                                                  "the crumbs AI generators scatter around a model. Whole pieces only, "
+                                                  "so UVs survive; the biggest piece is always kept.")
+    min_piece_faces: int = Field(default=20, ge=1, le=1_000_000,
+                                 description="Pieces with fewer faces than this are removed when remove_small_pieces is on.")
 
 
 class ConvertOptions(BaseModel):

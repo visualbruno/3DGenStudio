@@ -18,7 +18,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ..config import WORK_DIR
-from .autouv.metrics import layout_quality
+from .autouv import weld as _weld
+from .autouv.metrics import layout_quality, signed_uv_area
 from .autouv.param import count_flips, distortion
 from .autouv.render import render_uv
 
@@ -83,11 +84,39 @@ def run_uv_report(mesh: trimesh.Trimesh) -> tuple[dict, bytes | None]:
     if uv is None or not len(faces):
         return {"has_uv": False, "n_faces": int(len(faces))}, None
 
-    diag = float(np.linalg.norm(verts.max(0) - verts.min(0))) or 1.0
-    pos_id = _weld_ids(verts, diag * 1e-6)
+    # Measured the way Auto UV measures its own result, so the two read the
+    # same on an Auto UV atlas:
+    # * positions welded like Auto UV welds them (0.1 x median edge): a
+    #   hairline crack the unwrap closed is not an island border here either
+    #   (vertex positions alone split islands that share their UVs);
+    # * DEGENERATE SLIVERS (two corners welded together: zero area) stay out
+    #   of islands and metrics -- Auto UV puts them back after measuring;
+    # * STACKED COPIES (a triangle repeating another one with the opposite
+    #   winding -- both sides of a thin sheet, common in AI meshes) share their
+    #   twin's UVs mirrored: that is not a flip, so they stay out of the flip
+    #   count, the overlap and the distortion.
+    pos_id = np.asarray(_weld.proximity_weld(verts, faces, tol_frac=0.1)[2]["label"], dtype=np.int64)
     uv_id = _weld_ids(uv, 1e-6)
-    face_chart = _islands(faces, pos_id, uv_id)
-    n_charts = int(face_chart.max()) + 1
+    wf = pos_id[faces]
+    sliver = (wf[:, 0] == wf[:, 1]) | (wf[:, 1] == wf[:, 2]) | (wf[:, 0] == wf[:, 2])
+    solid = np.nonzero(~sliver)[0]
+    if not len(solid):
+        return {"has_uv": False, "n_faces": int(len(faces))}, None
+    chart_of_solid = _islands(faces[solid], pos_id, uv_id)
+    n_charts = int(chart_of_solid.max()) + 1
+    face_chart = np.zeros(len(faces), dtype=np.int64)
+    face_chart[solid] = chart_of_solid
+    if sliver.any():
+        # a sliver is drawn in the colour of an island at one of its corners
+        chart_at = np.zeros(int(pos_id.max()) + 1, dtype=np.int64)
+        chart_at[wf[solid].reshape(-1)] = np.repeat(chart_of_solid, 3)
+        face_chart[sliver] = chart_at[wf[sliver, 0]]
+    sa = signed_uv_area(uv, faces)
+    key = np.sort(wf, axis=1)
+    _, kinv, kcnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    repeated = (kcnt[np.asarray(kinv).ravel()] > 1) & ~sliver
+    copy = np.zeros(len(faces), dtype=bool)
+    kept = np.zeros(len(faces), dtype=bool)
 
     # positions welded, so the seam metrics see a UV seam (not a normal split)
     src_positions = np.zeros((int(pos_id.max()) + 1, 3))
@@ -95,10 +124,18 @@ def run_uv_report(mesh: trimesh.Trimesh) -> tuple[dict, bytes | None]:
 
     flips = 0
     angle_ds, area_ds, weights = [], [], []
-    order = np.argsort(face_chart, kind="stable")
-    bounds = np.searchsorted(face_chart[order], np.arange(n_charts + 1))
+    order = np.argsort(chart_of_solid, kind="stable")
+    bounds = np.searchsorted(chart_of_solid[order], np.arange(n_charts + 1))
     for c in range(n_charts):
-        fids = order[bounds[c]:bounds[c + 1]]
+        fids = solid[order[bounds[c]:bounds[c + 1]]]
+        # the island's orientation, from its triangles that repeat nothing
+        base = fids[~repeated[fids]]
+        ref = sa[base] if len(base) else sa[fids]
+        sign = 1.0 if (ref > 0).sum() >= (ref < 0).sum() else -1.0
+        mirrored = repeated[fids] & (sign * sa[fids] < 0)
+        copy[fids[mirrored]] = True
+        fids = fids[~mirrored]
+        kept[fids] = True
         f = faces[fids]
         flips += count_flips(f, uv)                     # minority orientation per island
         a, d = distortion(verts, f, uv)
@@ -125,8 +162,10 @@ def run_uv_report(mesh: trimesh.Trimesh) -> tuple[dict, bytes | None]:
         # tiling / UDIM-style atlases: the preview widens to show them
         "uv_bounds": [float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])],
         "faces_outside_unit": int(outside.reshape(-1, 3, 2).any(axis=(1, 2)).sum()),
+        "stacked_copies": int(copy.sum()),
+        "degenerate_slivers": int(sliver.sum()),
     }
-    stats.update(layout_quality(verts, faces, uv, pos_id, src_positions))
+    stats.update(layout_quality(verts, faces[kept], uv, pos_id, src_positions))
     # A tiling atlas (UVs well past [0,1]) repeats the texture on purpose:
     # summed UV area reads as "1600% coverage" and the overlap raster clamps
     # into the square, so neither number means anything there. Drop them

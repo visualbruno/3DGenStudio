@@ -211,6 +211,14 @@ export function autoUvStatRows(t = {}) {
   if (t.repeat_faces_stacked > 0) rows.push({ label: 'Stacked repeats', value: `${t.repeat_faces_stacked} faces` })
   if (t.seam_visible_share != null) rows.push({ label: 'Seams on open surface', value: `${(t.seam_visible_share * 100).toFixed(0)}%` })
   if (t.mean_angle_distortion != null) rows.push({ label: 'Angle distortion', value: t.mean_angle_distortion.toFixed(3) })
+  // Triangles outside the island counts and quality numbers, the same in an
+  // Auto UV result (its own counts) and the current-atlas report: mirrored
+  // twins of other triangles (both sides of a thin sheet) share their UVs,
+  // and slivers collapsed by the weld have next to no area.
+  const copies = t.stacked_copies ?? t.duplicate_faces_stacked
+  if (copies > 0) rows.push({ label: 'Stacked copies', value: `${copies} (mirrored twins, not flips)` })
+  const slivers = t.degenerate_slivers ?? t.collapsed_faces_kept
+  if (slivers > 0) rows.push({ label: 'Degenerate slivers', value: slivers })
   // Current-atlas report only: UVs past the [0,1] square (tiling, UDIM)
   if (t.faces_outside_unit > 0) rows.push({ label: 'Faces outside 0-1', value: t.faces_outside_unit })
   if (t.tiled) rows.push({ label: 'Layout', value: 'Tiling UVs (coverage and overlap not measured)' })
@@ -493,6 +501,9 @@ export const DEFAULT_REPAIR_OPTIONS = {
   // to the pymeshlab rebuild, which is stronger on badly broken meshes but welds
   // across UV seams and discards every UV.
   preserve_uv: true,
+  // Delete floating pieces under min_piece_faces faces first (AI-mesh crumbs).
+  remove_small_pieces: false,
+  min_piece_faces: 20,
 }
 
 export const DEFAULT_OPTIMIZE_OPTIONS = {
