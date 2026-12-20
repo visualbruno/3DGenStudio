@@ -22,7 +22,7 @@ import sys
 
 import numpy as np
 
-ABI_VERSION = 6          # must match kAbiVersion in native/autouv/src/kernels.hpp
+ABI_VERSION = 7          # must match kAbiVersion in native/autouv/src/kernels.hpp
 
 _SERVER_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _LIB_NAME = {"win32": "autouv_native.dll", "darwin": "libautouv_native.dylib"}.get(
@@ -81,6 +81,8 @@ def _declare(lib):
     lib.autouv_uv_overlap.argtypes = [_vp, _c_i64, _vp, _c_i64, ctypes.c_int, _vp]
     lib.autouv_boundary_crosses.restype = ctypes.c_int
     lib.autouv_boundary_crosses.argtypes = [_vp, _c_i64, _vp, _c_i64]
+    lib.autouv_unfold.restype = _c_i64
+    lib.autouv_unfold.argtypes = [_vp, _c_i64, _vp, _c_i64, ctypes.c_int]
     lib.autouv_skyline.restype = ctypes.c_int
     lib.autouv_skyline.argtypes = [_vp, _vp, ctypes.c_int, ctypes.c_double, ctypes.c_int, _vp, _vp]
     lib.autouv_place.restype = ctypes.c_int
@@ -274,6 +276,17 @@ def segment(normals, areas, adjacency, adjacency_angle, parts, max_cone_deg, sha
                      None if p is None else _ptr(p), float(max_cone_deg), float(sharp_weight),
                      int(min_faces), float(min_area_frac), float(fold_cap_deg), _ptr(out))
     return out
+
+
+def unfold(uv, faces, max_passes=30):
+    """pelt.unfold -> (uv, flips_left), or None without the library."""
+    L = lib()
+    if L is None:
+        return None
+    q = np.array(uv, dtype=np.float64, order="C").reshape(-1, 2)   # a copy, edited in place
+    f = _i64(faces)
+    left = L.autouv_unfold(_ptr(q), len(q), _ptr(f), len(f), int(max_passes))
+    return q, int(left)
 
 
 def skyline(sizes, order, bin_w, rotate=True):

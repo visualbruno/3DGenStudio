@@ -202,7 +202,11 @@ export function autoUvStatRows(t = {}) {
   if (t.shear_share != null) rows.push({ label: 'Sheared >1.5x', value: `${(t.shear_share * 100).toFixed(1)}%` })
   if (t.uv_coverage != null) rows.push({ label: 'UV coverage', value: `${(t.uv_coverage * 100).toFixed(0)}%` })
   if (t.character_rescue === 'kept') rows.push({ label: 'Layout', value: 'Character (limbs / joints)' })
-  if (t.parts > 0) rows.push({ label: 'Follows saved parts', value: t.part_islands ? `${t.parts} (one island each)` : t.parts })
+  if (t.parts > 0) {
+    // part pieces no pelting made clean are laid out as normal charts
+    const split = t.pelt_fallback > 0 ? `, ${t.pelt_fallback} piece${t.pelt_fallback === 1 ? '' : 's'} cut normally for quality` : ''
+    rows.push({ label: 'Follows saved parts', value: t.part_islands ? `${t.parts} (one island each where clean${split})` : t.parts })
+  }
   if (t.pelt_cuts > 0) rows.push({ label: 'Seams cut inside parts', value: t.pelt_cuts })
   if (t.repeat_faces_stacked > 0) rows.push({ label: 'Stacked repeats', value: `${t.repeat_faces_stacked} faces` })
   if (t.seam_visible_share != null) rows.push({ label: 'Seams on open surface', value: `${(t.seam_visible_share * 100).toFixed(0)}%` })

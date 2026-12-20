@@ -22,7 +22,7 @@ constexpr double kOverlapTol = 0.02;     // param.OVERLAP_TOL
 
 // Bumped whenever a signature or a result layout changes; _native.py refuses a
 // library whose ABI it does not know (a stale build left in python-server/bin).
-constexpr int kAbiVersion = 6;
+constexpr int kAbiVersion = 7;
 
 struct Mesh {
   const double* v;  // (nv, 3)

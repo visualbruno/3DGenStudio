@@ -29,6 +29,19 @@ from . import pelt as _pelt
 from . import parallel as _parallel
 
 
+# "One island per part" keeps a pelted island only when it is this clean
+# (unwrap.pelt_ok): no flipped triangle, at most this much self-overlap,
+# sheared share and off-density share. Otherwise it is split (at most this
+# many times in a row) and, failing that, laid out as normal charts.
+# Measured on five AI meshes: as strict as the normal charts (0.5% / 5% /
+# 10%) almost every part fell back, so the option gave as many islands as
+# without it; this bar keeps 10-35% fewer islands for a little more overlap.
+_PELT_MAX_OVERLAP = 0.02
+_PELT_MAX_SHEAR = 0.10
+_PELT_MAX_DRIFT = 0.15
+_PELT_SPLIT_DEPTH = 3
+
+
 def _split_disconnected(mesh, labels):
     """Give every edge-connected, manifold piece of a chart its own label.
 
@@ -641,25 +654,35 @@ def unwrap(
                        else [(p, r)])
         return out
 
-    pelt_stats = {"islands": 0, "cuts": 0, "cut_edges": 0, "overlap_splits": 0}
+    pelt_stats = {"islands": 0, "cuts": 0, "cut_edges": 0, "overlap_splits": 0, "fallback": 0}
     pelt_lock = threading.Lock()      # charts are pelted on several threads
+
+    def pelt_ok(res):
+        """A pelted island as clean as the normal charts: no flipped triangle,
+        next to no overlap, and pelt's own shear / density targets."""
+        bad, drift, flips, overlap = _pelt.island_quality(verts, res)
+        return (flips == 0 and overlap <= _PELT_MAX_OVERLAP and bad <= _PELT_MAX_SHEAR
+                and drift <= _PELT_MAX_DRIFT)
+
+    def pelt_cost(fids, res):
+        return _pelt._objective(_pelt.island_quality(verts, res)) * float(areas[fids].sum())
 
     def flatten_pelted(fids, depth=0):
         """One island per chart, opened with interior seams (autouv.pelt).
 
-        Split only when the pelted island still folds over itself -- and then
-        only if the pieces fold less -- so the island count stays the part
-        count wherever a layout without overlap exists.
+        An island that is not clean (``pelt_ok``) is split in two along its
+        sharpest crease and each half pelted again, while that lowers the
+        area-weighted pelt objective -- so the island count stays the part
+        count wherever a clean layout exists, and grows only where it must.
         """
         res, _, ps = _pelt.pelt_island(mesh, fids, flatten, vertex_weight=vertex_weight)
         with pelt_lock:
             pelt_stats["islands"] += 1
             pelt_stats["cuts"] += ps["cuts"]
             pelt_stats["cut_edges"] += ps["cut_edges"]
-        info = res[3]
-        if info["overlap"] <= _param.OVERLAP_TOL or depth >= 2 or len(fids) < 16:
+        if depth >= _PELT_SPLIT_DEPTH or len(fids) < 16 or pelt_ok(res):
             return [(fids, res)]
-        before = info["overlap"] * float(areas[fids].sum())
+        before = pelt_cost(fids, res)
         best = None
         for seeds in ("overlap", "normals"):
             pieces = _fold_halves(mesh, fids, res[0], res[2], seeds=seeds)
@@ -667,19 +690,66 @@ def unwrap(
                 continue
             parts_ = [(p, _pelt.pelt_island(mesh, p, flatten, vertex_weight=vertex_weight)[0])
                       for p in pieces]
-            if sum(r[3]["flips"] for _, r in parts_) > info["flips"]:
-                continue
-            after = sum(r[3]["overlap"] * float(areas[p].sum()) for p, r in parts_)
+            after = sum(pelt_cost(p, r) for p, r in parts_)
             if best is None or after < best[0]:
                 best = (after, parts_)
-        if best is None or best[0] >= 0.5 * before:
+        if best is None or best[0] >= 0.8 * before:
             return [(fids, res)]
         with pelt_lock:
             pelt_stats["overlap_splits"] += 1
         out = []
         for p, r in best[1]:
-            out.extend(flatten_pelted(p, depth + 1) if r[3]["overlap"] > _param.OVERLAP_TOL
-                       else [(p, r)])
+            out.extend([(p, r)] if pelt_ok(r) else flatten_pelted(p, depth + 1))
+        return out
+
+    fence_state = {}
+    fence_lock = threading.Lock()
+
+    def fence_labels():
+        """The charts the normal mode would cut (normal-cone segmentation inside
+        each part, then the validated merge), made once, on first need."""
+        with fence_lock:
+            if "labels" not in fence_state:
+                lab = _seg.segment(mesh, max_cone_deg=max_cone_deg, sharp_weight=sharp_weight,
+                                   min_faces=min_faces, min_area_frac=min_area_frac,
+                                   fold_cap_deg=fold_cap_deg, parts=part_of)
+                if refine:
+                    lab = _seg.refine_merge(mesh, lab, target_faces=refine_target_faces,
+                                            ad_thresh=refine_ad_thresh, method=method,
+                                            arap_iters=arap_iters, vertex_weight=vertex_weight,
+                                            make_disk=ensure_disks, parts=part_of)
+                fence_state["labels"] = lab
+            return fence_state["labels"]
+
+    def flatten_part(fids):
+        """One island per part, with a quality guarantee: what pelting (and
+        splitting) cannot make clean falls back to the normal charts of that
+        piece, which re-join then merges back wherever they flatten cleanly.
+        Before this, a part was kept whole however badly it flattened: on AI
+        meshes "one island per part" meant ten times the overlap, flipped
+        triangles and a tenth of the surface off-density."""
+        out = []
+        for p, r in flatten_pelted(fids):
+            if pelt_ok(r):
+                out.append((p, r))
+                continue
+            with pelt_lock:
+                pelt_stats["fallback"] += 1
+            lab = fence_labels()[p]
+            # each normal chart cut to this piece, in edge-connected bits
+            adj = mesh.adjacency
+            local = np.full(mesh.n_faces, -1, dtype=np.int64)
+            local[p] = np.arange(len(p))
+            ia, ib = local[adj[:, 0]], local[adj[:, 1]]
+            keep = (ia >= 0) & (ib >= 0)
+            ia, ib = ia[keep], ib[keep]
+            keep = lab[ia] == lab[ib]
+            from scipy.sparse import coo_matrix
+            from scipy.sparse.csgraph import connected_components
+            g = coo_matrix((np.ones(int(keep.sum())), (ia[keep], ib[keep])), shape=(len(p), len(p)))
+            _, comp = connected_components(g, directed=False)
+            for c in range(int(comp.max()) + 1):
+                out.extend(flatten_unfolded(p[comp == c]))
         return out
 
     def layout(labels, tag="", report=report):
@@ -721,7 +791,7 @@ def unwrap(
         t_b = time.time()
 
         work = []
-        one_chart = flatten_pelted if part_islands else flatten_unfolded
+        one_chart = flatten_part if part_islands else flatten_unfolded
         # Charts are independent: flatten them on threads (autouv.parallel),
         # collected in chart order so the result does not depend on timing.
         # The mesh caches are filled first so no thread races to build them.
@@ -1010,6 +1080,8 @@ def unwrap(
         "pelt_cuts": int(pelt_stats["cuts"]),
         "pelt_cut_edges": int(pelt_stats["cut_edges"]),
         "pelt_overlap_splits": int(pelt_stats["overlap_splits"]),
+        # part pieces no pelting made clean, laid out as normal charts instead
+        "pelt_fallback": int(pelt_stats["fallback"]),
         "bands_unrolled": int(lay.get("bands_unrolled", 0)),
         "symmetry_share": round(float(plane[2]), 4) if plane is not None else 0.0,
         "mid_line_edges": int(keep_rows.sum()) if keep_rows is not None else 0,

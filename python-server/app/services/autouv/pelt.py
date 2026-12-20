@@ -86,8 +86,100 @@ def _flipped(uv, lf):
     return (sa < 0) if (sa > 0).sum() >= (sa < 0).sum() else (sa > 0)
 
 
+def _unfold_vertex(n, c, v0, r):
+    """New position for one vertex of a flipped triangle, or None (see
+    :func:`unfold`; the same enumeration as native/autouv/src/unfold.cpp).
+    ``n`` (k, 2) unit inward normals of the edges opposite the vertex, ``c``
+    their offsets: n_i . v - c_i is the vertex's signed distance to edge i."""
+    from itertools import combinations
+    k = len(n)
+    cur = float((n @ v0 - c).min())
+    # 1. best clearance t: maximise t, n_i . v - t >= c_i, v in a box of half-size r
+    P = np.r_[np.c_[n, -np.ones(k)], [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]]
+    d = np.r_[c, v0[0] - r, -(v0[0] + r), v0[1] - r, -(v0[1] + r)]
+    tri = np.array([t for t in combinations(range(len(P)), 3) if t[0] < k])
+    M = P[tri]
+    ok = np.abs(np.linalg.det(M)) >= 1e-14
+    if not ok.any():
+        return None
+    sol = np.linalg.solve(M[ok], d[tri[ok]][:, :, None])[:, :, 0]
+    feas = np.all(sol @ P.T >= d - 1e-12 * (1.0 + np.abs(d)), axis=1)
+    if not feas.any():
+        return None
+    sol = sol[feas]
+    best = sol[int(np.argmax(sol[:, 2]))]
+    if best[2] <= cur + 1e-15:
+        return None
+    if best[2] <= 0:
+        return best[:2]
+    # 2. smallest L1 move clearing every triangle by half the best margin:
+    # corners of the lines n_i . v = c_i + m, x = x0, y = y0
+    m = 0.5 * best[2]
+    L = np.r_[n, [[1, 0], [0, 1]]]
+    e = np.r_[c + m, v0]
+    pairs = np.array(list(combinations(range(len(L)), 2)))
+    A = L[pairs]
+    ok = np.abs(np.linalg.det(A)) >= 1e-14
+    pts = np.linalg.solve(A[ok], e[pairs[ok]][:, :, None])[:, :, 0]
+    feas = np.all(pts @ n.T >= (c + m) - 1e-12 * (1.0 + np.abs(c + m)), axis=1)
+    if not feas.any():
+        return best[:2]
+    pts = pts[feas]
+    return pts[int(np.argmin(np.abs(pts - v0).sum(axis=1)))]
+
+
+def unfold(uv, lf, max_passes=30):
+    """Remove the flipped triangles of a layout by moving only their vertices.
+
+    Pelted islands are mostly clean but keep a few tiny fold-overs (slivers
+    ~1/7 of a typical triangle, near-zero UV area, 70% inside the island), and
+    one flipped triangle sends a whole part back to the normal charts. Each
+    vertex of a flipped triangle goes, in turn, to where its surrounding
+    triangles are all correctly oriented: the best clearance any position
+    allows (largest smallest distance to the opposite edges), then the
+    SMALLEST move that gets half of it -- so the fix stays local. Two tiny
+    linear programs per vertex, solved by trying every corner. The C++ kernel
+    (native/autouv/src/unfold.cpp) does the same. Returns ``(uv, flips_left)``.
+    """
+    from . import _native
+    native = _native.unfold(uv, lf, max_passes)
+    if native is not None:
+        return native
+    uv = np.asarray(uv, dtype=np.float64).copy()
+    sa = _metrics.signed_uv_area(uv, lf)
+    s = 1.0 if (sa > 0).sum() >= (sa < 0).sum() else -1.0
+    ring = [[] for _ in range(len(uv))]
+    for t, f in enumerate(lf):
+        for k in range(3):
+            ring[f[k]].append(t)
+    for _ in range(max_passes):
+        bad = np.nonzero(s * _metrics.signed_uv_area(uv, lf) <= 0)[0]
+        if len(bad) == 0:
+            return uv, 0
+        moved = False
+        for v in np.unique(lf[bad]):
+            f = lf[ring[v]]
+            k = np.argmax(f == v, axis=1)
+            a = uv[f[np.arange(len(f)), (k + 1) % 3]]
+            b = uv[f[np.arange(len(f)), (k + 2) % 3]]
+            dvec = b - a
+            ln = np.hypot(dvec[:, 0], dvec[:, 1])
+            ln[ln == 0] = 1e-30
+            n = s * np.c_[-dvec[:, 1], dvec[:, 0]] / ln[:, None]
+            c = np.einsum("ij,ij->i", n, a)
+            r = max(float(np.ptp(uv[np.unique(f)], axis=0).max()), 1e-12)
+            new = _unfold_vertex(n, c, uv[v].copy(), r)
+            if new is not None:
+                uv[v] = new
+                moved = True
+        if not moved:
+            break
+    return uv, int((s * _metrics.signed_uv_area(uv, lf) <= 0).sum())
+
+
 def untangle(uv, lf, iters=60, rings=1):
-    """Unfold the flipped triangles of a layout by local Tutte-style smoothing.
+    """Unfold the flipped triangles of a layout: :func:`unfold` first, local
+    Tutte-style smoothing when that leaves more flips.
 
     ARAP started from a conformal map keeps the small fold-overs a cut tip or a
     crumpled patch produces. Moving only the vertices around them (plus
@@ -99,6 +191,9 @@ def untangle(uv, lf, iters=60, rings=1):
     n0 = int(flip.sum())
     if n0 == 0:
         return None
+    uv_u, left = unfold(uv, lf)
+    if left == 0:
+        return uv_u
     n = len(uv)
     e = np.concatenate([lf[:, [0, 1]], lf[:, [1, 2]], lf[:, [2, 0]]])
     ke, cnt = np.unique(np.sort(e, axis=1), axis=0, return_counts=True)
@@ -113,7 +208,7 @@ def untangle(uv, lf, iters=60, rings=1):
         free = free | (A @ free.astype(np.float64) > 0)
     free &= ~border
     if not free.any():
-        return None
+        return uv_u if left < n0 else None
     out = uv.copy()
     best, best_n = None, n0
     for it in range(iters):
@@ -125,7 +220,7 @@ def untangle(uv, lf, iters=60, rings=1):
                 best, best_n = out.copy(), k
             if k == 0:
                 break
-    return best
+    return uv_u if left < best_n else best
 
 
 def pelt_island(mesh, fids, flatten, vertex_weight=None, max_cuts=16, candidates=4,

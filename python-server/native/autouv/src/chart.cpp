@@ -20,6 +20,7 @@
 #include <queue>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -158,18 +159,47 @@ Split split_corners(const std::vector<i64>& lf, i64 n_verts, const std::vector<d
     h1.swap(k1);
     h2.swap(k2);
   }
-  UnionFind corners(3 * F), faces(F);
-  for (size_t i = 0; i < h1.size(); ++i) {
-    const i64 a1 = h1[i], a2 = h2[i];
-    const bool same_dir = half_a(lf, a1) == half_a(lf, a2);
-    const i64 s1 = a1, e1 = corner_end(a1), s2 = a2, e2 = corner_end(a2);
-    corners.unite(s1, same_dir ? s2 : e2);
-    corners.unite(e1, same_dir ? e2 : s2);
-    faces.unite(a1 / 3, a2 / 3);
-  }
-  Split out;
   std::vector<i64> lab, first;
-  corners.labels(lab, &first);
+  auto glue = [&]() {
+    UnionFind corners(3 * F);
+    for (size_t i = 0; i < h1.size(); ++i) {
+      const i64 a1 = h1[i], a2 = h2[i];
+      const bool same_dir = half_a(lf, a1) == half_a(lf, a2);
+      const i64 s1 = a1, e1 = corner_end(a1), s2 = a2, e2 = corner_end(a2);
+      corners.unite(s1, same_dir ? s2 : e2);
+      corners.unite(e1, same_dir ? e2 : s2);
+    }
+    first.clear();
+    corners.labels(lab, &first);
+  };
+  glue();
+  // Every edge of the result must have at most two faces: an edge where two
+  // crossing sheets ended up on the same two vertices is opened (no pair glued
+  // there) and the corners re-derived (topology.split_corners).
+  for (int round = 0; round < 4 && !h1.empty(); ++round) {
+    const i64 nn = static_cast<i64>(first.size());
+    std::unordered_map<i64, int> cnt;
+    for (i64 h = 0; h < 3 * F; ++h) {
+      const i64 p = lab[h], q = lab[corner_end(h)];
+      ++cnt[std::min(p, q) * nn + std::max(p, q)];
+    }
+    std::unordered_set<i64> bad;
+    for (i64 h = 0; h < 3 * F; ++h) {
+      const i64 p = lab[h], q = lab[corner_end(h)];
+      if (cnt[std::min(p, q) * nn + std::max(p, q)] > 2) bad.insert(g.key[h]);
+    }
+    if (bad.empty()) break;
+    std::vector<i64> k1, k2;
+    for (size_t i = 0; i < h1.size(); ++i)
+      if (!bad.count(g.key[h1[i]])) { k1.push_back(h1[i]); k2.push_back(h2[i]); }
+    if (k1.size() == h1.size()) break;
+    h1.swap(k1);
+    h2.swap(k2);
+    glue();
+  }
+  UnionFind faces(F);
+  for (size_t i = 0; i < h1.size(); ++i) faces.unite(h1[i] / 3, h2[i] / 3);
+  Split out;
   out.lf = lab;  // corner c -> new vertex id
   out.orig.resize(first.size());
   for (size_t i = 0; i < first.size(); ++i) out.orig[i] = lf[first[i]];

@@ -91,8 +91,10 @@ class AutoUvOptions(BaseModel):
     part_islands: bool = Field(default=False,
                                description="With saved parts: make each part ONE island and open it with "
                                            "seams cut inside the island (like a pelt), instead of cutting "
-                                           "the part into many low-distortion charts. Far fewer islands, "
-                                           "a little more distortion.")
+                                           "the part into many low-distortion charts. A part that cannot be "
+                                           "laid out cleanly that way (flipped triangles, folds, heavy "
+                                           "stretch) is split, and as a last resort cut into normal charts. "
+                                           "Fewer islands, a little more distortion.")
     rejoin: bool = Field(default=True,
                          description="After flattening, re-join neighbouring islands wherever the union "
                                      "still flattens cleanly: far fewer islands and seams for a little "

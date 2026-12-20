@@ -80,7 +80,7 @@ endif()
 set(AUTOUV_PLATFORM_TAG "${_os}-${_arch}" CACHE STRING "Folder under python-server/bin")
 set(AUTOUV_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../../bin/${AUTOUV_PLATFORM_TAG}")
 
-add_library(autouv_native SHARED src/flatten.cpp src/chart.cpp src/segment.cpp src/pack.cpp)
+add_library(autouv_native SHARED src/flatten.cpp src/chart.cpp src/segment.cpp src/pack.cpp src/unfold.cpp)
 target_include_directories(autouv_native SYSTEM PRIVATE "${EIGEN_INCLUDE}")
 # MPL2-only Eigen (no LGPL parts), and no Eigen-internal threads: the caller
 # decides the parallelism.

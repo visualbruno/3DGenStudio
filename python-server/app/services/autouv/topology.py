@@ -134,17 +134,38 @@ def split_corners(lf, n_verts, normals=None, cut_keys=None, return_unpaired=Fals
     def end(h):
         return (h // 3) * 3 + (h % 3 + 1) % 3
 
-    same_dir = a[h1] == a[h2]
-    s1, e1, s2, e2 = h1, end(h1), h2, end(h2)
-    ra = np.concatenate([s1, e1])
-    rb = np.concatenate([np.where(same_dir, s2, e2), np.where(same_dir, e2, s2)])
-    n_c = 3 * F
-    g = coo_matrix((np.ones(len(ra)), (ra, rb)), shape=(n_c, n_c))
-    _, lab = connected_components(g, directed=False)
-    _, first, new_ids = np.unique(lab, return_index=True, return_inverse=True)
-    new_ids = np.asarray(new_ids).ravel()
-    new_lf = new_ids.reshape(F, 3)
-    orig = lf.reshape(-1)[first]
+    def glue(h1, h2):
+        same_dir = a[h1] == a[h2]
+        s1, e1, s2, e2 = h1, end(h1), h2, end(h2)
+        ra = np.concatenate([s1, e1])
+        rb = np.concatenate([np.where(same_dir, s2, e2), np.where(same_dir, e2, s2)])
+        n_c = 3 * F
+        g = coo_matrix((np.ones(len(ra)), (ra, rb)), shape=(n_c, n_c))
+        _, lab = connected_components(g, directed=False)
+        _, first, new_ids = np.unique(lab, return_index=True, return_inverse=True)
+        return np.asarray(new_ids).ravel().reshape(F, 3), lf.reshape(-1)[first]
+
+    new_lf, orig = glue(h1, h2)
+    # Every edge of the result must have at most two faces. Where two sheets
+    # cross (an edge of 4+ faces, common in AI meshes), the glued pairs can
+    # chain through the vertex fans and put the faces of BOTH sheets on the
+    # same two vertices: an edge that is neither interior nor boundary, which
+    # topology() then miscounts -- make_disk never reaches a disk and the
+    # whole chart is flattened uncut. Such edges are opened (no pair glued
+    # there) and the corners re-derived, until none is left.
+    for _ in range(4):
+        na, nb = new_lf.reshape(-1), new_lf[:, [1, 2, 0]].reshape(-1)
+        nkey = np.minimum(na, nb) * np.int64(len(orig)) + np.maximum(na, nb)
+        _, inv_n, cnt_n = np.unique(nkey, return_inverse=True, return_counts=True)
+        over = cnt_n[np.asarray(inv_n).ravel()] > 2
+        if not over.any() or not len(h1):
+            break
+        bad = np.unique(key[over])               # their input-vertex edge keys
+        keep = ~np.isin(key[h1], bad)
+        if keep.all():
+            break
+        h1, h2 = h1[keep], h2[keep]
+        new_lf, orig = glue(h1, h2)
 
     fg = coo_matrix((np.ones(len(h1)), (h1 // 3, h2 // 3)), shape=(F, F))
     n_comp, face_comp = connected_components(fg, directed=False)

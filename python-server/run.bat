@@ -19,6 +19,11 @@ if not exist ".venv\Scripts\python.exe" (
   call ".venv\Scripts\activate.bat"
 )
 
+:: CMake for the native builds below: the one on PATH, else the copy Visual
+:: Studio 2019+ installs with its C++ workload (found with vswhere), so a
+:: machine with Visual Studio needs nothing else.
+call :find_cmake
+
 :: Quad remesher (Auto Retopo's Quad-dominant option): a native binary built
 :: from native\autoremesher. Without it Quad-dominant falls back to triangles and
 :: says so, so a failed build is not fatal; it is retried on the next start.
@@ -57,6 +62,20 @@ if not exist "bin\win-x64\autouv_native.dll" (
 :: Override host/port via env if needed, e.g. set MESHTOOLS_PORT=8200
 python main.py
 goto :eof
+
+
+:find_cmake
+where cmake >nul 2>nul && exit /b 0
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" exit /b 1
+set "VSDIR="
+for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+if not defined VSDIR exit /b 1
+set "VSCMAKE=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+if not exist "%VSCMAKE%\cmake.exe" exit /b 1
+set "PATH=%VSCMAKE%;%PATH%"
+echo Using the CMake bundled with Visual Studio: %VSCMAKE%
+exit /b 0
 
 
 :ensure_uv
