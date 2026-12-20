@@ -8,6 +8,10 @@
 # ABI automatically (npmRebuild). CI runners have the required build tools; on a
 # local machine you need platform build tools (VS Build Tools on Windows,
 # Xcode CLT on macOS, build-essential/python3 on Linux).
+# Linux CI is the exception: it builds sqlite3 in a Debian 11 container (glibc
+# 2.31) and packages with -c.npmRebuild=false, or the binary would need the
+# runner's glibc 2.38+ and fail on Ubuntu 22.04 / WSL. See
+# .github/workflows/desktop-build-platform.yml.
 
 appId: com.3dgenstudio.app
 productName: 3D Gen Studio
@@ -243,6 +247,14 @@ files:
   # so this copy was dead weight - 801 files, 42 MB. Dropping it takes the
   # longest path to 192, i.e. 68 characters of headroom for longer user names.
   - "!node_modules/@excalidraw/**"
+  # The same dead weight one level down: @excalidraw -> sass -> @parcel/watcher.
+  # npm hoists them to the top, so excluding @excalidraw leaves them behind.
+  # @parcel/watcher is a NATIVE module that the Linux CI build compiles on the
+  # runner (needs glibc 2.38), so it would also trip the glibc check in
+  # desktop-build-platform.yml. Nothing at runtime loads sass or the watcher.
+  - "!node_modules/sass/**"
+  - "!node_modules/@parcel/watcher/**"
+  - "!node_modules/@parcel/watcher-*/**"
   # HuggingFace download cache from local runs - the models it belongs to are
   # excluded above and provisioned per-user on opt-in.
   - "!thirdparty/skintokens/.cache/**"
@@ -331,6 +343,28 @@ deb:
   # check fails when the stock templates change. See build/linux/after-install.tpl.
   afterInstall: build/linux/after-install.tpl
   afterRemove: build/linux/after-remove.tpl
+  # Setting depends REPLACES electron-builder's defaults, so the first nine are
+  # its stock list (app-builder-lib FpmTarget.js). The stock list leaves out
+  # libraries the Electron binary links directly, which a desktop install has
+  # anyway but a minimal one (WSL, server, container) does not: the app then
+  # dies at launch with "libasound.so.2: cannot open shared object file".
+  # Plain names on purpose: Ubuntu 24.04's t64 packages (libasound2t64, ...)
+  # provide them, so one list works on 22.04 and 24.04.
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libasound2
+    - libgbm1
+    - libdrm2
+    - libxkbcommon0
+    - libcups2
 
 # Optional auto-update feed. Point at your GitHub releases to enable
 # electron-updater later (pairs with your existing version.json flow).

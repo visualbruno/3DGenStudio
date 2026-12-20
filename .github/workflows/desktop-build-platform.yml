@@ -80,7 +80,25 @@ jobs:
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I python-server/native/autoremesher/smoke_test.py
 
-      # electron-builder rebuilds native modules (sqlite3) for Electron's ABI.
+      # sqlite3 is the one native Node module we ship. Compiled on the runner it
+      # needs the runner's glibc (GLIBC_2.38 on ubuntu-24.04) and the backend
+      # dies at launch on Ubuntu 22.04 / Debian 12 / a default WSL install:
+      # "libm.so.6: version `GLIBC_2.38' not found (required by node_sqlite3.node)".
+      # Build it in Debian 11 instead (glibc 2.31). It is an N-API module, so a
+      # binary built with plain Node loads in Electron too - which is why the
+      # Linux build below runs electron-builder with npmRebuild off: otherwise
+      # it recompiles sqlite3 on the runner and undoes this.
+      - name: Build sqlite3 (Linux, glibc 2.31)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e npm_config_build_from_source=true node:24-bullseye \
+            npm rebuild sqlite3 --foreground-scripts
+          echo "Highest glibc symbol needed:"
+          objdump -T node_modules/sqlite3/build/Release/node_sqlite3.node | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      # electron-builder rebuilds native modules (sqlite3) for Electron's ABI
+      # (except on Linux - see the sqlite3 step above).
       # The hosted runners already include the required build toolchains.
       #
       # No GH_TOKEN here on purpose: with a token present, electron-builder
@@ -93,7 +111,32 @@ jobs:
       # tag must be v<package.json version> — electron-builder derives it from
       # package.json, not from the pushed tag.
       - name: Build installers
-        run: npm run ${{ inputs.build-script }}
+        run: npm run ${{ inputs.build-script }} ${{ runner.os == 'Linux' && '-- -c.npmRebuild=false' || '' }}
+
+      # Fails the build if a native Node module we ship needs a newer glibc than
+      # Debian 11 / Ubuntu 22.04 have (the sqlite3 GLIBC_2.38 crash). Also lists
+      # every ELF file's requirement, for information only: Electron's own
+      # binaries and the Python-side tools are not ours to rebuild here.
+      - name: Check glibc requirements (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          floor=2.31
+          root=release/linux-unpacked
+          fail=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q '^ELF' || continue
+            need=$(objdump -T "$f" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            [ -n "$need" ] || continue
+            echo "$need  ${f#$root/}"
+            case "$f" in
+              */node_modules/*.node)
+                if [ "$(printf '%s\n%s\n' "$floor" "$need" | sort -V | tail -1)" != "$floor" ]; then
+                  echo "::error file=${f#$root/}::needs glibc $need (> $floor)"
+                  fail=1
+                fi ;;
+            esac
+          done < <(find "$root" -type f \( -name '*.node' -o -name '*.so*' -o -perm -u+x \) -print0)
+          exit $fail
         # macOS signing/notarization (optional): uncomment the env block to
         # produce a signed, notarized .dmg. The callers already pass
         # `secrets: inherit`, so the repo secrets reach this job. Without them
