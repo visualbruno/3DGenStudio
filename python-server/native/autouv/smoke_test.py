@@ -149,11 +149,11 @@ def main():
     # adaptive remesh of the patch onto itself with a uniform target edge
     vp = ctypes.c_void_p
     lib.autouv_remesh_run.restype = vp
-    lib.autouv_remesh_run.argtypes = [vp, i64, vp, i64, vp, i64, vp, i64, vp, ctypes.c_int, i64, ctypes.c_double]
+    lib.autouv_remesh_run.argtypes = [vp, i64, vp, i64, vp, i64, vp, i64, vp, ctypes.c_int, i64, ctypes.c_double, vp]
     lib.autouv_remesh_sizes.argtypes = [vp, ctypes.POINTER(i64), ctypes.POINTER(i64), ctypes.POINTER(i64)]
     lib.autouv_remesh_free.argtypes = [vp]
     Lr = (ctypes.c_double * nv)(*([0.08] * nv))
-    h = lib.autouv_remesh_run(V, nv, F, nf, V, nv, F, nf, Lr, 6, 0, 0.5)
+    h = lib.autouv_remesh_run(V, nv, F, nf, V, nv, F, nf, Lr, 6, 0, 0.5, None)
     if not h:
         fail("autouv_remesh_run returned nothing")
     rv, rf, rd = i64(0), i64(0), i64(0)
@@ -163,7 +163,17 @@ def main():
     if not (150 <= rf.value <= 1500):
         fail(f"autouv_remesh_run: {rf.value} faces for a uniform 0.08 target on the patch")
 
-    print(f"OK: {path} (ABI {abi}); grid layout angle {angle_d:.4f}, area {area_d:.4f}; remesh {rf.value} faces")
+    # distance from two points to the patch: one on it, one 0.25 outside it
+    # (radially: the patch is a quarter of a unit cylinder around z)
+    lib.autouv_closest_dist.restype = ctypes.c_int
+    lib.autouv_closest_dist.argtypes = [vp, i64, vp, i64, vp, i64, vp]
+    q = (ctypes.c_double * 6)(V[0], V[1], V[2], 1.25 * V[0], 1.25 * V[1], V[2])
+    dist = (ctypes.c_double * 2)()
+    if lib.autouv_closest_dist(q, 2, V, nv, F, nf, dist) != 0 or dist[0] > 1e-9 or not (0.0 < dist[1] <= 0.25 + 1e-9):
+        fail(f"autouv_closest_dist: {dist[0]}, {dist[1]}")
+
+    print(f"OK: {path} (ABI {abi}); grid layout angle {angle_d:.4f}, area {area_d:.4f}; remesh {rf.value} faces; "
+          f"distance {dist[1]:.4f}")
 
 
 if __name__ == "__main__":

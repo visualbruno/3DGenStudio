@@ -8,6 +8,15 @@
 // the target scale, thin-part floors, optional per-part weights); this only
 // follows it.
 //
+// Optionally anisotropic: with a tensor A per reference vertex (unit-free,
+// symmetric, ~1 along the normal), the metric at a point is A / L^2 and every
+// length test is made in it. Python builds A from the curvature tensor so a
+// triangle keeps the area L^2 asks for but is longer along the flat direction
+// of a cylinder or crease than across it -- the property that lets a
+// hand-made low poly spend few faces on a dress and many on a face. Flips
+// then follow the metric Delaunay criterion and smoothing balances metric
+// edge lengths; without A everything stays isotropic exactly as before.
+//
 // The mesh is a face list plus a face list per vertex (no half-edges): every
 // operation is a few face replacements, which stays simple and safe on the
 // non-ideal meshes AI generators produce. Faces the start mesh cannot hold as
@@ -180,12 +189,15 @@ struct RMesh {
   std::vector<std::array<int, 3>> F;
   std::vector<char> fdead, vdead;
   std::vector<std::vector<int>> VF;
+  bool aniso = false;
+  std::vector<std::array<double, 6>> A;   // xx yy zz xy xz yz; the metric is A / L^2 (aniso only)
 
   int add_vertex(const V3& p, double l) {
     P.push_back(p);
     L.push_back(l);
     vdead.push_back(0);
     VF.emplace_back();
+    if (aniso) A.push_back({1, 1, 1, 0, 0, 0});
     return static_cast<int>(P.size()) - 1;
   }
   int add_face(int a, int b, int c) {
@@ -248,6 +260,31 @@ struct RMesh {
     return l > 0 ? n * (1.0 / l) : n;
   }
   double target(int a, int b) const { return std::min(L[a], L[b]); }
+  // d^T (A_v / L_v^2) d
+  double quad(int v, const V3& d) const {
+    const auto& a = A[v];
+    const double q = a[0] * d.x * d.x + a[1] * d.y * d.y + a[2] * d.z * d.z +
+                     2.0 * (a[3] * d.x * d.y + a[4] * d.x * d.z + a[5] * d.y * d.z);
+    return q / (L[v] * L[v]);
+  }
+  // u^T (A_v / L_v^2) w
+  double inner(int v, const V3& u, const V3& w) const {
+    const auto& a = A[v];
+    const double q = a[0] * u.x * w.x + a[1] * u.y * w.y + a[2] * u.z * w.z +
+                     a[3] * (u.x * w.y + u.y * w.x) + a[4] * (u.x * w.z + u.z * w.x) + a[5] * (u.y * w.z + u.z * w.y);
+    return q / (L[v] * L[v]);
+  }
+  // length of the edge vector d between a and b in units of its target:
+  // below 4/5 it is too short, above 4/3 too long
+  double rel(int a, int b, const V3& d) const {
+    if (!aniso) return d.norm() / target(a, b);
+    return std::sqrt(std::max(0.0, 0.5 * (quad(a, d) + quad(b, d))));
+  }
+  std::array<double, 6> mean_a(int a, int b) const {
+    std::array<double, 6> r;
+    for (int k = 0; k < 6; ++k) r[k] = 0.5 * (A[a][k] + A[b][k]);
+    return r;
+  }
 };
 
 struct Params {
@@ -262,8 +299,8 @@ struct Params {
 class Remesher {
  public:
   Remesher(RMesh& m, const BVH& bvh, const std::vector<V3>& RP, const std::vector<std::array<i64, 3>>& RT,
-           const std::vector<double>& RL, const Params& prm)
-      : m_(m), bvh_(bvh), RP_(RP), RT_(RT), RL_(RL), prm_(prm) {}
+           const std::vector<double>& RL, const Params& prm, const std::vector<std::array<double, 6>>* RA = nullptr)
+      : m_(m), bvh_(bvh), RP_(RP), RT_(RT), RL_(RL), prm_(prm), RA_(RA) {}
 
   void run() {
     project_all();
@@ -284,7 +321,8 @@ class Remesher {
     std::vector<std::pair<double, std::pair<int, int>>> todo;
     for (const auto& e : edges) {
       const double len = (m_.P[e.first] - m_.P[e.second]).norm();
-      if (len > 4.0 / 3.0 * m_.target(e.first, e.second)) todo.push_back({-len, e});
+      const double r = m_.rel(e.first, e.second, m_.P[e.first] - m_.P[e.second]);
+      if (r > 4.0 / 3.0) todo.push_back({-(m_.aniso ? r : len), e});
     }
     std::sort(todo.begin(), todo.end());
     std::vector<int> ef;
@@ -295,8 +333,11 @@ class Remesher {
       m_.edge_faces(a, b, ef);
       if (ef.empty()) continue;
       const double len = (m_.P[a] - m_.P[b]).norm();
-      if (len <= 4.0 / 3.0 * m_.target(a, b)) continue;
+      if (m_.rel(a, b, m_.P[a] - m_.P[b]) <= 4.0 / 3.0) continue;
+      std::array<double, 6> am{};
+      if (m_.aniso) am = m_.mean_a(a, b);
       const int mid = m_.add_vertex((m_.P[a] + m_.P[b]) * 0.5, 0.5 * (m_.L[a] + m_.L[b]));
+      if (m_.aniso) m_.A[mid] = am;
       for (int f : ef) {
         const bool ab = m_.runs(f, a, b);
         const int c = m_.third(f, a, b);
@@ -307,8 +348,10 @@ class Remesher {
       }
       // the two halves may still be too long: queue them again
       const double half = 0.5 * len;
-      if (half > 4.0 / 3.0 * std::min(m_.L[a], m_.L[mid])) todo.push_back({-half, {a, mid}});
-      if (half > 4.0 / 3.0 * std::min(m_.L[b], m_.L[mid])) todo.push_back({-half, {mid, b}});
+      const V3 hv = (m_.P[b] - m_.P[a]) * 0.5;
+      const double ra = m_.rel(a, mid, hv), rb = m_.rel(mid, b, hv);
+      if (ra > 4.0 / 3.0) todo.push_back({-(m_.aniso ? ra : half), {a, mid}});
+      if (rb > 4.0 / 3.0) todo.push_back({-(m_.aniso ? rb : half), {mid, b}});
     }
     project_new();
   }
@@ -320,14 +363,14 @@ class Remesher {
     std::vector<std::pair<double, std::pair<int, int>>> todo;
     for (const auto& e : edges) {
       const double len = (m_.P[e.first] - m_.P[e.second]).norm();
-      if (len < 0.8 * m_.target(e.first, e.second)) todo.push_back({len, e});
+      const double r = m_.rel(e.first, e.second, m_.P[e.first] - m_.P[e.second]);
+      if (r < 0.8) todo.push_back({m_.aniso ? r : len, e});
     }
     std::sort(todo.begin(), todo.end());
     for (const auto& t : todo) {
       const int a = t.second.first, b = t.second.second;
       if (m_.vdead[a] || m_.vdead[b]) continue;
-      const double len = (m_.P[a] - m_.P[b]).norm();
-      if (len >= 0.8 * m_.target(a, b)) continue;
+      if (m_.rel(a, b, m_.P[a] - m_.P[b]) >= 0.8) continue;
       if (!try_collapse(a, b)) try_collapse(b, a);
     }
   }
@@ -368,12 +411,12 @@ class Remesher {
     // no new edge may be longer than 4/3 of its target
     for (int u : na) {
       if (u == b) continue;
-      if ((p - m_.P[u]).norm() > 4.0 / 3.0 * std::min(m_.L[b], m_.L[u])) return false;
+      if (m_.rel(b, u, p - m_.P[u]) > 4.0 / 3.0) return false;
     }
     if (!(ba || bb))
       for (int u : nb) {
         if (u == a) continue;
-        if ((p - m_.P[u]).norm() > 4.0 / 3.0 * std::min(m_.L[b], m_.L[u])) return false;
+        if (m_.rel(b, u, p - m_.P[u]) > 4.0 / 3.0) return false;
       }
     // no face may flip or degenerate
     auto check = [&](int f) {
@@ -403,6 +446,7 @@ class Remesher {
     m_.vdead[a] = 1;
     m_.P[b] = p;
     m_.L[b] = std::min(m_.L[a], m_.L[b]);
+    if (m_.aniso) m_.A[b] = m_.mean_a(a, b);
     return true;
   }
 
@@ -427,14 +471,32 @@ class Remesher {
       const double l1 = n1.norm(), l2 = n2.norm();
       if (l1 == 0 || l2 == 0) continue;
       if (n1.dot(n2) < prm_.flip_max_dihedral_cos * l1 * l2) continue;  // a crease: keep it
-      auto tgt = [&](int v) { return m_.boundary_vertex(v) ? 4 : 6; };
-      // valence = number of neighbours: faces + 1 on the border, faces inside
-      auto va_ = [&](int v) { return m_.boundary_vertex(v) ? static_cast<int>(m_.VF[v].size()) + 1 : static_cast<int>(m_.VF[v].size()); };
-      const int A = va_(a), B = va_(b), C = va_(c), D = va_(d);
-      const int before = std::abs(A - tgt(a)) + std::abs(B - tgt(b)) + std::abs(C - tgt(c)) + std::abs(D - tgt(d));
-      const int after = std::abs(A - 1 - tgt(a)) + std::abs(B - 1 - tgt(b)) + std::abs(C + 1 - tgt(c)) +
-                        std::abs(D + 1 - tgt(d));
-      if (after >= before) continue;
+      if (m_.aniso) {
+        // metric Delaunay: flip when the two angles facing the edge, measured
+        // in the mean metric of the four vertices, add up to more than pi
+        // (valence 6 is not what a stretched mesh should aim for)
+        const int q4[4] = {a, b, c, d};
+        auto ip = [&](const V3& u, const V3& w) {
+          double s = 0;
+          for (int v : q4) s += m_.inner(v, u, w);
+          return s;
+        };
+        auto angle = [&](int o) {
+          const V3 u = m_.P[a] - m_.P[o], w = m_.P[b] - m_.P[o];
+          const double den = std::sqrt(std::max(ip(u, u) * ip(w, w), 1e-300));
+          return std::acos(std::max(-1.0, std::min(1.0, ip(u, w) / den)));
+        };
+        if (angle(c) + angle(d) <= 3.14159265358979323846 + 1e-9) continue;
+      } else {
+        auto tgt = [&](int v) { return m_.boundary_vertex(v) ? 4 : 6; };
+        // valence = number of neighbours: faces + 1 on the border, faces inside
+        auto va_ = [&](int v) { return m_.boundary_vertex(v) ? static_cast<int>(m_.VF[v].size()) + 1 : static_cast<int>(m_.VF[v].size()); };
+        const int A = va_(a), B = va_(b), C = va_(c), D = va_(d);
+        const int before = std::abs(A - tgt(a)) + std::abs(B - tgt(b)) + std::abs(C - tgt(c)) + std::abs(D - tgt(d));
+        const int after = std::abs(A - 1 - tgt(a)) + std::abs(B - 1 - tgt(b)) + std::abs(C + 1 - tgt(c)) +
+                          std::abs(D + 1 - tgt(d));
+        if (after >= before) continue;
+      }
       // the new triangles (c, a, d) and (d, b, c) must face the same way as the old
       const V3 m1 = (m_.P[a] - m_.P[c]).cross(m_.P[d] - m_.P[c]);
       const V3 m2 = (m_.P[b] - m_.P[d]).cross(m_.P[c] - m_.P[d]);
@@ -463,18 +525,42 @@ class Remesher {
       // its area over its target size squared (Dunyach): vertices drift toward
       // where the field asks for smaller triangles, not just to the 1-ring mean
       V3 c;
-      double ws = 0;
-      for (int f : m_.VF[v]) {
-        const auto& t = m_.F[f];
-        const V3 cen = (m_.P[t[0]] + m_.P[t[1]] + m_.P[t[2]]) * (1.0 / 3.0);
-        const double area = 0.5 * m_.normal(f).norm();
-        const double lf = (m_.L[t[0]] + m_.L[t[1]] + m_.L[t[2]]) / 3.0;
-        const double w = area / std::max(lf * lf, 1e-30);
-        c = c + cen * w;
-        ws += w;
+      if (m_.aniso) {
+        // the point that minimises the sum of squared METRIC lengths of the
+        // edges to the neighbours (each edge in the mean metric of its ends)
+        double S[6] = {0, 0, 0, 0, 0, 0};
+        V3 rhs;
+        for (int u : nb) {
+          double mm[6];
+          const double iv = 1.0 / (m_.L[v] * m_.L[v]), iu = 1.0 / (m_.L[u] * m_.L[u]);
+          for (int k = 0; k < 6; ++k) mm[k] = 0.5 * (m_.A[v][k] * iv + m_.A[u][k] * iu);
+          for (int k = 0; k < 6; ++k) S[k] += mm[k];
+          const V3& q = m_.P[u];
+          rhs = rhs + V3(mm[0] * q.x + mm[3] * q.y + mm[4] * q.z, mm[3] * q.x + mm[1] * q.y + mm[5] * q.z,
+                         mm[4] * q.x + mm[5] * q.y + mm[2] * q.z);
+        }
+        // S = [[xx xy xz] [xy yy yz] [xz yz zz]]: solve S c = rhs (Cramer)
+        const double a11 = S[0], a22 = S[1], a33 = S[2], a12 = S[3], a13 = S[4], a23 = S[5];
+        const double c11 = a22 * a33 - a23 * a23, c12 = a13 * a23 - a12 * a33, c13 = a12 * a23 - a13 * a22;
+        const double det = a11 * c11 + a12 * c12 + a13 * c13;
+        if (!(std::abs(det) > 1e-300)) return;
+        const double c22 = a11 * a33 - a13 * a13, c23 = a12 * a13 - a11 * a23, c33 = a11 * a22 - a12 * a12;
+        c = V3(c11 * rhs.x + c12 * rhs.y + c13 * rhs.z, c12 * rhs.x + c22 * rhs.y + c23 * rhs.z,
+               c13 * rhs.x + c23 * rhs.y + c33 * rhs.z) * (1.0 / det);
+      } else {
+        double ws = 0;
+        for (int f : m_.VF[v]) {
+          const auto& t = m_.F[f];
+          const V3 cen = (m_.P[t[0]] + m_.P[t[1]] + m_.P[t[2]]) * (1.0 / 3.0);
+          const double area = 0.5 * m_.normal(f).norm();
+          const double lf = (m_.L[t[0]] + m_.L[t[1]] + m_.L[t[2]]) / 3.0;
+          const double w = area / std::max(lf * lf, 1e-30);
+          c = c + cen * w;
+          ws += w;
+        }
+        if (ws <= 0) return;
+        c = c * (1.0 / ws);
       }
-      if (ws <= 0) return;
-      c = c * (1.0 / ws);
       const V3 nrm = m_.vertex_normal(v);
       V3 d = c - m_.P[v];
       d = d - nrm * nrm.dot(d);
@@ -484,28 +570,48 @@ class Remesher {
   }
 
   // ---- projection onto the reference, and the target length there --
+  // The normals are taken BEFORE any vertex of the range moves: a vertex
+  // normal reads the neighbours' positions, which other threads are moving, so
+  // computing it on the fly made every run differ (and could, rarely, flip a
+  // projection onto the other side of a thin sheet and open the mesh).
   void project_range(int lo, int hi) {
     for (int v = lo; v < hi; ++v) {
       if (m_.vdead[v]) continue;
       int tri;
       double u, w0, w1;
-      const V3 nv = m_.VF[v].empty() ? V3() : m_.vertex_normal(v);
+      const V3& nv = nrm_[v - nrm_base_];
       V3 q = bvh_.closest(m_.P[v], tri, u, w0, w1, nv.norm() > 0 ? &nv : nullptr);
       if (tri < 0) q = bvh_.closest(m_.P[v], tri, u, w0, w1);
       if (tri < 0) continue;
       m_.P[v] = q;
       const auto& t = RT_[tri];
       m_.L[v] = u * RL_[t[0]] + w0 * RL_[t[1]] + w1 * RL_[t[2]];
+      if (m_.aniso)
+        for (int k = 0; k < 6; ++k)
+          m_.A[v][k] = u * (*RA_)[t[0]][k] + w0 * (*RA_)[t[1]][k] + w1 * (*RA_)[t[2]][k];
     }
+  }
+  void snapshot_normals(int base, int n) {
+    nrm_base_ = base;
+    nrm_.assign(n, V3());
+    parallel_for(n, [&](int i) {
+      const int v = base + i;
+      if (!m_.vdead[v] && !m_.VF[v].empty()) nrm_[i] = m_.vertex_normal(v);
+    });
   }
   void project_all() {
     const int n = static_cast<int>(m_.P.size());
+    snapshot_normals(0, n);
     parallel_for_ranges(n, [&](int lo, int hi) { project_range(lo, hi); });
     projected_ = n;
   }
   void project_new() {
     const int n = static_cast<int>(m_.P.size());
-    if (n > projected_) parallel_for_ranges(n - projected_, [&](int lo, int hi) { project_range(projected_ + lo, projected_ + hi); });
+    if (n > projected_) {
+      const int base = projected_;
+      snapshot_normals(base, n - base);
+      parallel_for_ranges(n - base, [&](int lo, int hi) { project_range(base + lo, base + hi); });
+    }
     projected_ = n;
   }
 
@@ -551,7 +657,10 @@ class Remesher {
   const std::vector<std::array<i64, 3>>& RT_;
   const std::vector<double>& RL_;
   Params prm_;
+  const std::vector<std::array<double, 6>>* RA_;
   int projected_ = 0;
+  std::vector<V3> nrm_;   // vertex normals of the range being projected
+  int nrm_base_ = 0;
   std::vector<int> tmp1_, tmp2_, tmp3_;
 };
 
@@ -568,12 +677,13 @@ using namespace autouv;
 using namespace autouv::remesh;
 
 // Remesh the start mesh (V0, F0) toward the sizing field LR given on the
-// reference surface (VR, FR), projecting onto it. Returns an opaque result
+// reference surface (VR, FR), projecting onto it. AR (nvr x 6: xx yy zz xy xz
+// yz, or null) makes it anisotropic: metric A / L^2. Returns an opaque result
 // (fetch with autouv_remesh_sizes / autouv_remesh_fetch, release with
 // autouv_remesh_free), or null on bad input.
 AUTOUV_API void* autouv_remesh_run(const double* V0, i64 nv0, const i64* F0, i64 nf0, const double* VR, i64 nvr,
                                    const i64* FR, i64 nfr, const double* LR, int iters, i64 max_faces,
-                                   double smooth) {
+                                   double smooth, const double* AR) {
   if (nv0 <= 0 || nf0 <= 0 || nvr <= 0 || nfr <= 0) return nullptr;
   std::vector<V3> RP(nvr);
   for (i64 i = 0; i < nvr; ++i) RP[i] = {VR[3 * i], VR[3 * i + 1], VR[3 * i + 2]};
@@ -582,7 +692,14 @@ AUTOUV_API void* autouv_remesh_run(const double* V0, i64 nv0, const i64* F0, i64
   std::vector<double> RL(LR, LR + nvr);
   BVH bvh(RP, RT);
 
+  std::vector<std::array<double, 6>> RA;
+  if (AR) {
+    RA.resize(nvr);
+    for (i64 i = 0; i < nvr; ++i)
+      for (int k = 0; k < 6; ++k) RA[i][k] = AR[6 * i + k];
+  }
   RMesh m;
+  m.aniso = AR != nullptr;
   for (i64 i = 0; i < nv0; ++i) m.add_vertex({V0[3 * i], V0[3 * i + 1], V0[3 * i + 2]}, 1.0);
   auto* res = new Result();
   // keep only faces a manifold can hold: each directed edge used once
@@ -600,7 +717,7 @@ AUTOUV_API void* autouv_remesh_run(const double* V0, i64 nv0, const i64* F0, i64
   prm.iters = std::max(1, iters);
   prm.max_faces = max_faces > 0 ? max_faces : prm.max_faces;
   prm.smooth = smooth;
-  Remesher(m, bvh, RP, RT, RL, prm).run();
+  Remesher(m, bvh, RP, RT, RL, prm, AR ? &RA : nullptr).run();
 
   // compact
   std::vector<int> remap(m.P.size(), -1);
@@ -617,6 +734,47 @@ AUTOUV_API void* autouv_remesh_run(const double* V0, i64 nv0, const i64* F0, i64
     }
   }
   return res;
+}
+
+// Unsigned distance from each of the np points P to the surface (V, F),
+// written to out (np doubles). Auto Retopo's smart density measures its error
+// both ways with it (adaptive.py). Returns 0, or -1 on bad input.
+AUTOUV_API int autouv_closest_dist(const double* P, i64 np, const double* V, i64 nv, const i64* F, i64 nf,
+                                   double* out) {
+  if (np < 0 || nv <= 0 || nf <= 0) return -1;
+  std::vector<V3> RP(nv);
+  for (i64 i = 0; i < nv; ++i) RP[i] = {V[3 * i], V[3 * i + 1], V[3 * i + 2]};
+  std::vector<std::array<i64, 3>> RT(nf);
+  for (i64 i = 0; i < nf; ++i) {
+    RT[i] = {F[3 * i], F[3 * i + 1], F[3 * i + 2]};
+    for (i64 k : RT[i])
+      if (k < 0 || k >= nv) return -1;
+  }
+  BVH bvh(RP, RT);
+  const int n = static_cast<int>(np);
+  const int hw = std::max(1u, std::thread::hardware_concurrency());
+  const int nt = std::min(hw, std::max(1, n / 2000));
+  auto work = [&](int lo, int hi) {
+    for (int i = lo; i < hi; ++i) {
+      const V3 p{P[3 * i], P[3 * i + 1], P[3 * i + 2]};
+      int tri;
+      double u, v, w;
+      const V3 q = bvh.closest(p, tri, u, v, w);
+      out[i] = tri < 0 ? -1.0 : (q - p).norm();
+    }
+  };
+  if (nt <= 1) {
+    work(0, n);
+  } else {
+    std::vector<std::thread> ts;
+    const int chunk = (n + nt - 1) / nt;
+    for (int t = 0; t < nt; ++t) {
+      const int lo = t * chunk, hi = std::min(n, lo + chunk);
+      if (lo < hi) ts.emplace_back(work, lo, hi);
+    }
+    for (auto& th : ts) th.join();
+  }
+  return 0;
 }
 
 AUTOUV_API void autouv_remesh_sizes(void* h, i64* nv, i64* nf, i64* dropped) {

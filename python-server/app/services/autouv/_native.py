@@ -22,7 +22,7 @@ import sys
 
 import numpy as np
 
-ABI_VERSION = 8          # must match kAbiVersion in native/autouv/src/kernels.hpp
+ABI_VERSION = 10          # must match kAbiVersion in native/autouv/src/kernels.hpp
 
 _SERVER_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _LIB_NAME = {"win32": "autouv_native.dll", "darwin": "libautouv_native.dylib"}.get(
@@ -83,7 +83,7 @@ def _declare(lib):
     lib.autouv_boundary_crosses.argtypes = [_vp, _c_i64, _vp, _c_i64]
     lib.autouv_remesh_run.restype = _vp
     lib.autouv_remesh_run.argtypes = [_vp, _c_i64, _vp, _c_i64, _vp, _c_i64, _vp, _c_i64, _vp,
-                                      ctypes.c_int, _c_i64, ctypes.c_double]
+                                      ctypes.c_int, _c_i64, ctypes.c_double, _vp]
     lib.autouv_remesh_sizes.restype = None
     lib.autouv_remesh_sizes.argtypes = [_vp, ctypes.POINTER(_c_i64), ctypes.POINTER(_c_i64),
                                         ctypes.POINTER(_c_i64)]
@@ -91,6 +91,8 @@ def _declare(lib):
     lib.autouv_remesh_fetch.argtypes = [_vp, _vp, _vp]
     lib.autouv_remesh_free.restype = None
     lib.autouv_remesh_free.argtypes = [_vp]
+    lib.autouv_closest_dist.restype = ctypes.c_int
+    lib.autouv_closest_dist.argtypes = [_vp, _c_i64, _vp, _c_i64, _vp, _c_i64, _vp]
     lib.autouv_unfold.restype = _c_i64
     lib.autouv_unfold.argtypes = [_vp, _c_i64, _vp, _c_i64, ctypes.c_int]
     lib.autouv_skyline.restype = ctypes.c_int
@@ -288,18 +290,38 @@ def segment(normals, areas, adjacency, adjacency_angle, parts, max_cone_deg, sha
     return out
 
 
-def remesh(V0, F0, VR, FR, LR, iters=8, max_faces=0, smooth=0.5):
-    """Adaptive isotropic remesh (native/autouv/src/remesh.cpp): start from
-    (V0, F0), follow the target edge length LR given per reference vertex,
-    project onto (VR, FR). Returns (V, F, dropped_faces), or None without the
+def closest_distance(P, V, F):
+    """Unsigned distance from each point of P to the triangle mesh (V, F), or
+    None without the library."""
+    L = lib()
+    if L is None:
+        return None
+    p, v, f = _f64(P, 3), _f64(V, 3), _i64(F)
+    out = np.empty(len(p), dtype=np.float64)
+    if len(p) == 0:
+        return out
+    if L.autouv_closest_dist(_ptr(p), len(p), _ptr(v), len(v), _ptr(f), len(f), _ptr(out)) != 0:
+        raise ValueError("autouv_closest_dist: bad mesh")
+    return out
+
+
+def remesh(V0, F0, VR, FR, LR, iters=8, max_faces=0, smooth=0.5, AR=None):
+    """Adaptive remesh (native/autouv/src/remesh.cpp): start from (V0, F0),
+    follow the target edge length LR given per reference vertex, project onto
+    (VR, FR). ``AR`` (nvr x 6: xx yy zz xy xz yz) makes it anisotropic, with
+    the metric A / L^2. Returns (V, F, dropped_faces), or None without the
     library."""
     L = lib()
     if L is None:
         return None
     v0, f0, vr, fr = _f64(V0, 3), _i64(F0), _f64(VR, 3), _i64(FR)
     lr = np.ascontiguousarray(LR, dtype=np.float64)
+    ar = None if AR is None else np.ascontiguousarray(AR, dtype=np.float64).reshape(-1, 6)
+    if ar is not None and len(ar) != len(vr):
+        raise ValueError("remesh: AR needs one row per reference vertex")
     h = L.autouv_remesh_run(_ptr(v0), len(v0), _ptr(f0), len(f0), _ptr(vr), len(vr), _ptr(fr), len(fr),
-                            _ptr(lr), int(iters), int(max_faces), float(smooth))
+                            _ptr(lr), int(iters), int(max_faces), float(smooth),
+                            None if ar is None else _ptr(ar))
     if not h:
         return None
     try:

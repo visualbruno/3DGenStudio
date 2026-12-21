@@ -100,6 +100,114 @@ def isotropic_remesh(V, F, target_faces, adaptive=True, iters=5,
     return np.ascontiguousarray(Vb), np.ascontiguousarray(Fb.astype(np.int64))
 
 
+def _split_nonmanifold_ms(ms):
+    """Split -- never remove -- the non-manifold edges and vertices of the
+    current mesh of a pymeshlab MeshSet. Only the vertex-splitting variants are
+    attempted; we never fall through to the face-removing default."""
+    for fn, variants in (
+        ("meshing_repair_non_manifold_edges", ({"method": "Split Vertices"}, {"method": 1})),
+        ("meshing_repair_non_manifold_vertices", ({},)),
+    ):
+        filt = getattr(ms, fn, None)
+        if filt is None:
+            continue
+        for kwargs in variants:
+            try:
+                filt(**kwargs)
+                break
+            except Exception:
+                continue
+
+
+def split_nonmanifold(V, F):
+    """(V, F) with every non-manifold edge and vertex split apart: two sheets
+    that touch along an edge (quadric decimation makes a few) become two
+    sheets that merely touch, so no face has to be dropped -- and no hole
+    opened -- by a remesher that needs a manifold. Unchanged if already
+    manifold."""
+    V = np.asarray(V, float)
+    F0 = np.array(F, np.int64)
+    # Coincident triangles first: two copies of one triangle back to back (a
+    # "fin" left where a thin part collapsed to nothing) enclose nothing, so
+    # both go; a same-winding duplicate loses its extra copy.
+    _, inv_k, cnt_k = np.unique(np.sort(F0, axis=1), axis=0, return_inverse=True, return_counts=True)
+    if (cnt_k > 1).any():
+        inv_k = inv_k.ravel()
+        keep = np.ones(len(F0), bool)
+        for k in np.flatnonzero(cnt_k > 1):
+            fs = np.flatnonzero(inv_k == k)
+            ref = F0[fs[0]]
+            same = [f for f in fs if any(np.array_equal(np.roll(F0[f], s), ref) for s in range(3))]
+            opp = [f for f in fs if f not in same]
+            keep[fs] = False
+            pairs = min(len(same), len(opp))      # back-to-back pairs cancel
+            left = same[pairs:] or opp[pairs:]    # whatever is left: one copy
+            if left:
+                keep[left[0]] = True
+        F0 = F0[keep]
+    F0 = np.ascontiguousarray(F0)  # analysed: never modified
+    F = F0.copy()                # written
+    e = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    _, inv, counts = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    bad = np.flatnonzero(counts > 2)
+    if len(bad) == 0:
+        return V, F0
+    # (pymeshlab's "Split Vertices" left 1 of 2 such edges on asset 311's shell)
+    nf = len(F)
+    face_of = np.tile(np.arange(nf), 3)
+    by_edge = {}
+    for slot in np.flatnonzero(np.isin(inv.ravel(), bad)):
+        by_edge.setdefault(int(inv.ravel()[slot]), []).append(int(face_of[slot]))
+    links = set()     # face pairs joined through a non-manifold edge: one sheet each
+    cut = set()       # (edge key, face) on a non-manifold edge
+    verts = set()
+    for k, faces in by_edge.items():
+        a, b = (int(x) for x in np.sort(e[np.flatnonzero(inv.ravel() == k)[0]]))
+        verts.update((a, b))
+        fwd = [f for f in faces if any(F0[f][i] == a and F0[f][(i + 1) % 3] == b for i in range(3))]
+        rev = [f for f in faces if f not in fwd]
+        for f, g in zip(fwd, rev):
+            links.add((min(f, g), max(f, g)))
+        for f in faces:
+            cut.add((a, b, f))
+    vf = {}
+    for f in range(nf):
+        for v in F0[f]:
+            if int(v) in verts:
+                vf.setdefault(int(v), []).append(f)
+    newV = [V]
+    nxt = len(V)
+    for v, faces in vf.items():
+        parent = {f: f for f in faces}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for i, f in enumerate(faces):
+            for g in faces[i + 1:]:
+                shared = set(map(int, F0[f])) & set(map(int, F0[g]))
+                if len(shared) != 2:
+                    continue
+                a, b = sorted(shared)
+                if (a, b, f) in cut or (a, b, g) in cut:
+                    if (min(f, g), max(f, g)) not in links:
+                        continue
+                parent[find(f)] = find(g)
+        groups = {}
+        for f in faces:
+            groups.setdefault(find(f), []).append(f)
+        for gi, group in enumerate(groups.values()):
+            if gi == 0:
+                continue
+            newV.append(V[v][None])
+            for f in group:
+                F[f][F0[f] == v] = nxt
+            nxt += 1
+    return np.vstack(newV), F
+
+
 def pre_decimate(V, F, target_faces, verbose=False):
     """Fast, robust coarse decimation to make a huge input tractable for remeshing.
 
@@ -198,21 +306,7 @@ def finalize_watertight(V, F, close_holes=1000, verbose=False):
     ms.add_mesh(ml.Mesh(np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)))
 
     # Split (do NOT remove) non-manifold elements so hole boundaries are clean loops.
-    # Only the vertex-splitting variants are attempted; we never fall through to the
-    # face-removing default.
-    for fn, variants in (
-        ("meshing_repair_non_manifold_edges", ({"method": "Split Vertices"}, {"method": 1})),
-        ("meshing_repair_non_manifold_vertices", ({},)),
-    ):
-        filt = getattr(ms, fn, None)
-        if filt is None:
-            continue
-        for kwargs in variants:
-            try:
-                filt(**kwargs)
-                break
-            except Exception:
-                continue
+    _split_nonmanifold_ms(ms)
 
     for selfintersection in (False, True):
         try:

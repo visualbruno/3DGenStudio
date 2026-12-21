@@ -163,8 +163,9 @@ class AutoRetopoOptions(BaseModel):
     adaptive: bool = Field(default=True, description="Curvature-adaptive density (more faces where it bends).")
     smart_density: bool = Field(default=True,
                                 description="Adaptive face sizes (C++ remesher): more faces on hands, head and other "
-                                            "extremities found by the shape skeleton, mild curvature adaptivity, fewer on "
-                                            "flat cloth; hits the face budget without quadric decimation, which is what "
+                                            "extremities found by the shape skeleton and wherever the measured error is "
+                                            "high, triangles stretched up to 4:1 along the flatter curvature direction; "
+                                            "hits the face budget without quadric decimation, which is what "
                                             "thins or removes fingers. Off = the previous uniform remesh + decimation.")
     remesh_iters: int = Field(default=5, ge=1, le=100, description="Isotropic remesh iterations.")
     feature_deg: float = Field(default=30.0, ge=0.0, le=180.0, description="Crease angle preserved as a feature.")

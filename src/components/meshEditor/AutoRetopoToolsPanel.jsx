@@ -280,7 +280,7 @@ export default function AutoRetopoToolsPanel({
         <span className="mesh-editor-panel__section-title">Remesh</span>
         <ToggleField label="Smart density" value={o.smart_density}
           onChange={v => setOption('smart_density', v)} disabled={fieldsDisabled}
-          hint="Adaptive face sizes from the C++ remesher: more faces on hands, head and other extremities, fewer on flat cloth, clean evenly shaped triangles. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on" />
+          hint="Adaptive face sizes from the C++ remesher: more faces on hands, head and other extremities and wherever the shape is off, triangles stretched along flat directions (an arm, a dress) and lined up with creases. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on" />
         <ToggleField label="Curvature-adaptive" value={o.adaptive}
           onChange={v => setOption('adaptive', v)} disabled={fieldsDisabled || o.smart_density}
           hint="More faces where the surface bends" />

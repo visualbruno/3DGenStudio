@@ -5208,7 +5208,15 @@ export default function MeshEditorPage() {
         const haus = m?.fidelity?.hausdorff_pct_diag
         if (haus != null) rows.push({ label: 'Hausdorff', value: `${haus.toFixed(2)}% diag` })
         const wellShaped = m?.triangle_quality?.pct_well_shaped
-        if (wellShaped != null) rows.push({ label: 'Well-shaped tris', value: `${wellShaped.toFixed(0)}%` })
+        // Smart density stretches triangles along flat directions on purpose
+        // (fewer faces on a dress, more on a face), and a stretched triangle
+        // fails the "min angle > 30 degrees" test this counts.
+        if (wellShaped != null) {
+          rows.push({
+            label: 'Well-shaped tris',
+            value: `${wellShaped.toFixed(0)}%${m?.smart_density?.anisotropic ? ' (stretched on purpose)' : ''}`,
+          })
+        }
         const wt = m?.topology?.watertight
         if (wt != null) rows.push({ label: 'Watertight', value: wt ? 'Yes' : 'No — has holes' })
         // adaptive face sizes (absent when off, or when it fell back to the classic remesh)

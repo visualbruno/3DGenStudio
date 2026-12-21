@@ -239,7 +239,7 @@ const ACTION_DESCRIPTORS = {
         'Auto-lower the shell resolution to fit this budget (0 disables). Worth keeping on in a batch, where one oversized mesh would otherwise stall the whole run.',
         { min: 0, max: 128, step: 0.5 }),
       // Remesh
-      toggle('smart_density', 'Smart density', true, 'Adaptive face sizes (C++ remesher): more faces on hands, head and other extremities, fewer on flat cloth. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on'),
+      toggle('smart_density', 'Smart density', true, 'Adaptive face sizes (C++ remesher): more faces on hands, head and other extremities and wherever the shape is off, triangles stretched along flat directions and lined up with creases. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on'),
       toggle('adaptive', 'Curvature-adaptive', true, 'Spend more faces where the surface bends (classic remesh)'),
       number('remesh_iters', 'Remesh iterations', 5, 'Isotropic remesh passes', { min: 1, max: 100, step: 1 }),
       number('feature_deg', 'Feature angle (°)', 30, 'Crease angle preserved as a feature', { min: 0, max: 180, step: 1 }),

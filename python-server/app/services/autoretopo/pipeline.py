@@ -237,6 +237,11 @@ class AutoRetopo:
                 Vp, Fp = V, F
             proxy = trimesh.Trimesh(np.asarray(Vp, float), np.asarray(Fp, np.int64), process=False)
             proxy.merge_vertices()
+            # The remesher drops faces it cannot hold as a manifold, which
+            # opened holes in the watertight shell's proxy: split them instead.
+            # After the weld, which would join the split copies again.
+            Vp, Fp = remesh.split_nonmanifold(proxy.vertices, proxy.faces)
+            proxy = trimesh.Trimesh(Vp, Fp, process=False)
             skeleton = None
             try:
                 from ..shape_skeleton import run_shape_skeleton
@@ -244,9 +249,9 @@ class AutoRetopo:
                 skeleton = run_shape_skeleton(original, ShapeSkeletonOptions())
             except Exception as exc:  # noqa: BLE001 -- curvature alone still works
                 self._log(f"[smart] no skeleton ({exc}); curvature only")
-            shape, info = adaptive.sizing_shape(proxy, int(cfg.target_faces), skeleton)
+            shape, info, density = adaptive.sizing_shape(proxy, int(cfg.target_faces), skeleton)
             out = adaptive.remesh_to_budget(proxy.vertices, proxy.faces, V, F, proxy, shape,
-                                            int(cfg.target_faces), log=self._log)
+                                            int(cfg.target_faces), density=density, log=self._log)
             if out is None or len(out[1]) == 0:
                 return None
             # A mesh of many tiny loose pieces cannot get below a few faces per
@@ -255,7 +260,7 @@ class AutoRetopo:
             if abs(len(out[1]) / float(cfg.target_faces) - 1.0) > 0.15:
                 self._log(f"[smart] {len(out[1])} faces is too far from the budget; classic remesh")
                 return None
-            return {"V": out[0], "F": out[1], **info}
+            return {"V": out[0], "F": out[1], "anisotropic": bool(adaptive.ANISOTROPY), **info}
         except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
             self._log(f"[smart] failed ({exc}); classic remesh")
             return None
