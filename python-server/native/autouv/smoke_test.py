@@ -146,7 +146,24 @@ def main():
     if abs(used[0] - 1.0) > 1e-9 or abs(used[1] - 1.0) > 1e-9:
         fail(f"autouv_skyline: used {used[0]} x {used[1]}, expected 1 x 1")
 
-    print(f"OK: {path} (ABI {abi}); grid layout angle {angle_d:.4f}, area {area_d:.4f}")
+    # adaptive remesh of the patch onto itself with a uniform target edge
+    vp = ctypes.c_void_p
+    lib.autouv_remesh_run.restype = vp
+    lib.autouv_remesh_run.argtypes = [vp, i64, vp, i64, vp, i64, vp, i64, vp, ctypes.c_int, i64, ctypes.c_double]
+    lib.autouv_remesh_sizes.argtypes = [vp, ctypes.POINTER(i64), ctypes.POINTER(i64), ctypes.POINTER(i64)]
+    lib.autouv_remesh_free.argtypes = [vp]
+    Lr = (ctypes.c_double * nv)(*([0.08] * nv))
+    h = lib.autouv_remesh_run(V, nv, F, nf, V, nv, F, nf, Lr, 6, 0, 0.5)
+    if not h:
+        fail("autouv_remesh_run returned nothing")
+    rv, rf, rd = i64(0), i64(0), i64(0)
+    lib.autouv_remesh_sizes(h, ctypes.byref(rv), ctypes.byref(rf), ctypes.byref(rd))
+    lib.autouv_remesh_free(h)
+    # the patch is ~1.57 x 1 with edges of ~0.08: a few hundred triangles
+    if not (150 <= rf.value <= 1500):
+        fail(f"autouv_remesh_run: {rf.value} faces for a uniform 0.08 target on the patch")
+
+    print(f"OK: {path} (ABI {abi}); grid layout angle {angle_d:.4f}, area {area_d:.4f}; remesh {rf.value} faces")
 
 
 if __name__ == "__main__":

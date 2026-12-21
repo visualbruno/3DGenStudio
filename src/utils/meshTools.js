@@ -470,6 +470,7 @@ export const DEFAULT_AUTO_RETOPO_OPTIONS = {
   shell_taubin: 10,
   shell_samples_per_pitch: 2,
   max_memory_gb: 4,
+  smart_density: true,
   adaptive: true,
   remesh_iters: 5,
   feature_deg: 30,

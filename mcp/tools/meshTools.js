@@ -80,7 +80,8 @@ const AUTO_RETOPO_OPTIONS = {
   shell_samples_per_pitch: z.number().min(1).max(8).default(2).describe('Surface sampling density; >=2 guarantees gap-free voxel coverage (watertight only).'),
   max_memory_gb: z.number().min(0).max(128).default(4).describe('Auto-lower shell resolution to fit this budget, 0 disables (watertight only).'),
   // clean topology (field-adaptive isotropic remeshing)
-  adaptive: z.boolean().default(true).describe('Curvature-adaptive density (more faces where the surface bends).'),
+  smart_density: z.boolean().default(true).describe('Adaptive face sizes from the C++ remesher: more faces on hands, head and other extremities found by the shape skeleton, fewer on flat cloth; hits the budget without quadric decimation (which thins fingers). adaptive, remesh_iters, feature_deg and calibrate_passes apply only when it is false (the classic uniform remesh + decimation). Falls back to the classic remesh when the budget is out of reach (many tiny loose pieces).'),
+  adaptive: z.boolean().default(true).describe('Curvature-adaptive density (more faces where the surface bends). Classic remesh only.'),
   remesh_iters: z.number().int().min(1).max(100).default(5).describe('Isotropic remesh iterations.'),
   feature_deg: z.number().min(0).max(180).default(30).describe('Crease angle preserved as a feature.'),
   calibrate_passes: z.number().int().min(0).max(10).default(1).describe('Extra full remesh passes allowed when the first lands more than ~10% under target_faces (the edge length is re-derived; nothing else changes). 0 disables.'),

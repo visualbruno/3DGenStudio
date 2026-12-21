@@ -5211,6 +5211,14 @@ export default function MeshEditorPage() {
         if (wellShaped != null) rows.push({ label: 'Well-shaped tris', value: `${wellShaped.toFixed(0)}%` })
         const wt = m?.topology?.watertight
         if (wt != null) rows.push({ label: 'Watertight', value: wt ? 'Yes' : 'No — has holes' })
+        // adaptive face sizes (absent when off, or when it fell back to the classic remesh)
+        const smart = m?.smart_density
+        if (smart) {
+          rows.push({
+            label: 'Smart density',
+            value: smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'Curvature only (no limbs found)',
+          })
+        }
         const quad = stats?.tool?.quad
         if (quad?.applied) {
           rows.push({

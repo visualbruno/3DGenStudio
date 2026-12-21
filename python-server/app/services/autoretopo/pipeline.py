@@ -21,7 +21,7 @@ import numpy as np
 import trimesh
 
 from .config import RetopoConfig
-from . import ingest, shell, remesh, project, metrics, meshutil, gpu, mirror, quadremesh
+from . import ingest, shell, remesh, project, metrics, meshutil, gpu, mirror, quadremesh, adaptive
 
 
 class RetopoResult:
@@ -123,18 +123,25 @@ class AutoRetopo:
 
         base_V, base_F = V, F   # what the quad remesher starts from, too
         feat = cfg.preserve_features
-        V, F = remesh.isotropic_remesh(
-            V, F, cfg.target_faces, adaptive=cfg.adaptive, iters=cfg.remesh_iters,
-            feature_deg=(cfg.feature_angle if feat else cfg.feature_deg),
-            calibrate_passes=cfg.calibrate_passes, verbose=cfg.verbose,
-            smoothflag=True, reproject=True, checksurfdist=feat, maxsurfdist_pct=1.0,
-            # Measured on the watertight shell only (see isotropic_remesh); surface
-            # mode keeps the old recalibrate-either-way behaviour until it is measured.
-            stop_on_overshoot=cfg.watertight and cfg.adaptive)
-        # hit the budget exactly: decimate the (slightly over) adaptive result
-        if len(F) > cfg.target_faces * 1.05:
-            V, F = remesh.decimate_to_target(V, F, cfg.target_faces)
-            self._log(f"[decimate] -> {len(F)} faces (budget {cfg.target_faces})")
+        smart_info = None
+        if cfg.smart_density and adaptive.available():
+            smart_info = self._smart_remesh(V, F, original)
+        if smart_info is not None:
+            V, F = smart_info.pop("V"), smart_info.pop("F")
+            self._log(f"[smart] {len(F)} faces, {smart_info['tips']} extremities boosted")
+        else:
+            V, F = remesh.isotropic_remesh(
+                V, F, cfg.target_faces, adaptive=cfg.adaptive, iters=cfg.remesh_iters,
+                feature_deg=(cfg.feature_angle if feat else cfg.feature_deg),
+                calibrate_passes=cfg.calibrate_passes, verbose=cfg.verbose,
+                smoothflag=True, reproject=True, checksurfdist=feat, maxsurfdist_pct=1.0,
+                # Measured on the watertight shell only (see isotropic_remesh); surface
+                # mode keeps the old recalibrate-either-way behaviour until it is measured.
+                stop_on_overshoot=cfg.watertight and cfg.adaptive)
+            # hit the budget exactly: decimate the (slightly over) adaptive result
+            if len(F) > cfg.target_faces * 1.05:
+                V, F = remesh.decimate_to_target(V, F, cfg.target_faces)
+                self._log(f"[decimate] -> {len(F)} faces (budget {cfg.target_faces})")
         t["remesh"] = time.time() - t0
         self._log(f"[remesh] {len(F)} faces")
 
@@ -158,7 +165,10 @@ class AutoRetopo:
             self._log(f"[project] backend={proj_backend}")
             V = project.project_to_surface(
                 V, F, original, iters=cfg.project_iters,
-                relax_strength=cfg.relax_strength, device=cfg.device)
+                # the relaxation evens triangle sizes out: smart density's are
+                # deliberate, so only the guarded snap runs
+                relax_strength=(0.0 if smart_info is not None else cfg.relax_strength),
+                device=cfg.device)
 
         def seal(V, F):
             if cfg.watertight:
@@ -201,6 +211,8 @@ class AutoRetopo:
         t0 = time.time()
         report("metrics", at["metrics"], "Computing metrics")
         m = metrics.compute_all(original, result_mesh)
+        if smart_info is not None:
+            m["smart_density"] = smart_info
         t["metrics"] = time.time() - t0
         t["total"] = sum(t.values())
         self._log(f"[done] {t['total']:.1f}s | "
@@ -209,6 +221,44 @@ class AutoRetopo:
 
         return RetopoResult(original, result_mesh, m, t, cfg.to_dict(), quad_faces, mirror_info,
                             quad_info)
+
+    def _smart_remesh(self, V, F, original):
+        """Adaptive face sizes (adaptive.py): sizing field from curvature and the
+        shape skeleton's extremities, followed by the C++ remesher from a proxy of
+        (V, F), projected onto (V, F) itself -- the shell in watertight mode, the
+        original surface otherwise. Returns dict(V, F, tips, ...) or None, in
+        which case the classic remesh runs."""
+        cfg = self.cfg
+        try:
+            proxy_faces = max(adaptive.PROXY_FACES, 4 * int(cfg.target_faces))
+            if len(F) > 1.2 * proxy_faces:
+                Vp, Fp = remesh.pre_decimate(V, F, proxy_faces)
+            else:
+                Vp, Fp = V, F
+            proxy = trimesh.Trimesh(np.asarray(Vp, float), np.asarray(Fp, np.int64), process=False)
+            proxy.merge_vertices()
+            skeleton = None
+            try:
+                from ..shape_skeleton import run_shape_skeleton
+                from ...schemas import ShapeSkeletonOptions
+                skeleton = run_shape_skeleton(original, ShapeSkeletonOptions())
+            except Exception as exc:  # noqa: BLE001 -- curvature alone still works
+                self._log(f"[smart] no skeleton ({exc}); curvature only")
+            shape, info = adaptive.sizing_shape(proxy, int(cfg.target_faces), skeleton)
+            out = adaptive.remesh_to_budget(proxy.vertices, proxy.faces, V, F, proxy, shape,
+                                            int(cfg.target_faces), log=self._log)
+            if out is None or len(out[1]) == 0:
+                return None
+            # A mesh of many tiny loose pieces cannot get below a few faces per
+            # piece: when the budget is out of reach, the classic remesh (which
+            # decimates to the exact count) does better.
+            if abs(len(out[1]) / float(cfg.target_faces) - 1.0) > 0.15:
+                self._log(f"[smart] {len(out[1])} faces is too far from the budget; classic remesh")
+                return None
+            return {"V": out[0], "F": out[1], **info}
+        except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
+            self._log(f"[smart] failed ({exc}); classic remesh")
+            return None
 
     def _quad_stage(self, V0, F0, original, tri_mesh, do_project, report):
         """AutoRemesher on the same base as the triangle path, cleaned up and

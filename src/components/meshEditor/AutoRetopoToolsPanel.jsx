@@ -278,16 +278,19 @@ export default function AutoRetopoToolsPanel({
 
       <div className="mesh-editor-panel__section">
         <span className="mesh-editor-panel__section-title">Remesh</span>
+        <ToggleField label="Smart density" value={o.smart_density}
+          onChange={v => setOption('smart_density', v)} disabled={fieldsDisabled}
+          hint="Adaptive face sizes from the C++ remesher: more faces on hands, head and other extremities, fewer on flat cloth, clean evenly shaped triangles. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on" />
         <ToggleField label="Curvature-adaptive" value={o.adaptive}
-          onChange={v => setOption('adaptive', v)} disabled={fieldsDisabled}
+          onChange={v => setOption('adaptive', v)} disabled={fieldsDisabled || o.smart_density}
           hint="More faces where the surface bends" />
         <NumberField label="Remesh iterations" min={1} max={100} step={1}
-          value={o.remesh_iters} onChange={v => setOption('remesh_iters', v)} disabled={fieldsDisabled} />
+          value={o.remesh_iters} onChange={v => setOption('remesh_iters', v)} disabled={fieldsDisabled || o.smart_density} />
         <RangeField label="Feature angle" suffix="°" min={0} max={180} step={1}
-          value={o.feature_deg} onChange={v => setOption('feature_deg', v)} disabled={fieldsDisabled}
+          value={o.feature_deg} onChange={v => setOption('feature_deg', v)} disabled={fieldsDisabled || o.smart_density}
           hint="Crease angle preserved as a feature" />
         <RangeField label="Calibrate passes" min={0} max={10} step={1}
-          value={o.calibrate_passes} onChange={v => setOption('calibrate_passes', v)} disabled={fieldsDisabled}
+          value={o.calibrate_passes} onChange={v => setOption('calibrate_passes', v)} disabled={fieldsDisabled || o.smart_density}
           hint="Extra full remesh passes allowed when the first lands more than ~10% under the target face count (only the internal edge length changes). 0 disables" />
       </div>
 
