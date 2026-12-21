@@ -671,9 +671,10 @@ export default function WorkspaceRetopoPanel({
           disabled={!retopo.smart_density}
           options={[
             { value: 'qem', label: 'Game low poly' },
+            { value: 'hardsurface', label: 'Hard surface' },
             { value: 'remesh', label: 'Even triangles' },
           ]}
-          hint="Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful."
+          hint="Hard surface: Keeps original vertices (meshoptimizer): flat panels become a few long triangles and box edges stay crisp, the look of Optimize; best on vehicles, props and buildings, can leave spikes on thin cloth. Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful."
         />
         <Switch label="Curvature-adaptive" value={retopo.adaptive} onChange={value => setOptions('retopo', { adaptive: value })} disabled={retopo.smart_density} hint="More faces where the surface bends." />
         <NumberInput label="Remesh iterations" value={retopo.remesh_iters} min={1} max={100} step={1} onChange={value => setOptions('retopo', { remesh_iters: value })} hint="Isotropic remesh passes. Fewer is faster; 5 measured as good as 10 on the meshes tested." />

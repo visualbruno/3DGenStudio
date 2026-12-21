@@ -22,7 +22,7 @@ import sys
 
 import numpy as np
 
-ABI_VERSION = 10          # must match kAbiVersion in native/autouv/src/kernels.hpp
+ABI_VERSION = 11          # must match kAbiVersion in native/autouv/src/kernels.hpp
 
 _SERVER_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _LIB_NAME = {"win32": "autouv_native.dll", "darwin": "libautouv_native.dylib"}.get(
@@ -91,6 +91,9 @@ def _declare(lib):
     lib.autouv_remesh_fetch.argtypes = [_vp, _vp, _vp]
     lib.autouv_remesh_free.restype = None
     lib.autouv_remesh_free.argtypes = [_vp]
+    lib.autouv_simplify.restype = ctypes.c_int
+    lib.autouv_simplify.argtypes = [_vp, _c_i64, _vp, _c_i64, _c_i64, ctypes.c_float, ctypes.c_uint, _vp, _vp,
+                                    ctypes.POINTER(_c_i64), ctypes.POINTER(ctypes.c_float)]
     lib.autouv_closest_dist.restype = ctypes.c_int
     lib.autouv_closest_dist.argtypes = [_vp, _c_i64, _vp, _c_i64, _vp, _c_i64, _vp]
     lib.autouv_unfold.restype = _c_i64
@@ -288,6 +291,34 @@ def segment(normals, areas, adjacency, adjacency_angle, parts, max_cone_deg, sha
                      None if p is None else _ptr(p), float(max_cone_deg), float(sharp_weight),
                      int(min_faces), float(min_area_frac), float(fold_cap_deg), _ptr(out))
     return out
+
+
+# meshopt_Simplify* option bits (third_party/meshoptimizer/meshoptimizer.h)
+SIMPLIFY_LOCK_BORDER = 1 << 0
+SIMPLIFY_PRUNE = 1 << 3
+SIMPLIFY_REGULARIZE_LIGHT = 1 << 6
+
+
+def simplify(V, F, target_faces, target_error=1.0, options=0, lock=None):
+    """meshoptimizer's simplifier (native/autouv/src/simplify.cpp): keep a
+    subset of the vertices of (V, F) -- none moves -- down to about
+    ``target_faces`` triangles. ``lock`` (one bool per vertex) pins vertices.
+    Returns (F_kept as indices into V, relative error), or None without the
+    library."""
+    L = lib()
+    if L is None:
+        return None
+    v = np.ascontiguousarray(V, dtype=np.float32).reshape(-1, 3)
+    f = np.ascontiguousarray(F, dtype=np.uint32).reshape(-1, 3)
+    out = np.empty_like(f)
+    lk = None if lock is None else np.ascontiguousarray(np.asarray(lock, bool), dtype=np.uint8)
+    if lk is not None and len(lk) != len(v):
+        raise ValueError("simplify: one lock flag per vertex")
+    n, err = _c_i64(0), ctypes.c_float(0.0)
+    if L.autouv_simplify(_ptr(v), len(v), _ptr(f), len(f), int(target_faces), float(target_error), int(options),
+                         None if lk is None else _ptr(lk), _ptr(out), ctypes.byref(n), ctypes.byref(err)) != 0:
+        raise ValueError("autouv_simplify: bad mesh")
+    return out[:n.value].astype(np.int64), float(err.value)
 
 
 def closest_distance(P, V, F):

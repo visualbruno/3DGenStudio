@@ -37,6 +37,7 @@ class RetopoConfig:
                                       # cloth. Falls back to the pymeshlab remesh without the native library.
     part_weights: dict | None = None  # {part label: detail factor} for the parts passed to run(); smart only
     smart_engine: str = "qem"         # "qem": importance-weighted quadric decimation (remesh.decimate_weighted);
+                                      # "hardsurface": meshoptimizer with region budgets (remesh.decimate_meshopt);
                                       # "remesh": the C++ adaptive/anisotropic remesher (adaptive.py)
     remesh_iters: int = 5             # 10 until 2026-11-24: 5 measured identical in fidelity and
                                       # triangle quality on 6 meshes from 6k to 1M faces, ~2x faster

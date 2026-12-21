@@ -104,18 +104,21 @@ class AutoRetopo:
                at["shell"],
                (f"Building watertight shell ({backend.name})" if cfg.watertight
                 else "Preparing surface"))
-        if cfg.watertight:
-            self._log(f"[shell] backend={backend.name} (device={cfg.device})")
-            res = cfg.shell_resolution
-            fitted, peak_mb = shell.fit_resolution_to_budget(original, res, cfg.max_memory_gb)
-            if fitted != res:
-                self._log(f"[shell] resolution {res} -> {fitted} to fit "
-                          f"{cfg.max_memory_gb:.1f} GB budget (est. peak {peak_mb:.0f} MB)")
-            V, F = shell.voxel_shell(original, fitted, cfg.shell_close_iter,
-                                     cfg.shell_smooth, cfg.shell_samples_per_pitch,
-                                     taubin_steps=cfg.shell_taubin, device=cfg.device)
-            V, F = shell.largest_component(V, F)
-            self._log(f"[shell] {len(F)} faces (watertight base)")
+        # Watertight with smart density's quadric engine goes surface-first:
+        # simplify the REAL surface, then close it (remesh.finalize_watertight),
+        # and only build the voxel shell if that cannot be closed. A shell has
+        # no truly flat area (its smoothed staircase is bumpy everywhere), so
+        # quadric decimation of it cannot merge a panel into a few big faces:
+        # tractor 352 at 10k came out with near-uniform triangles (largest 22x
+        # the median) where simplify-then-close gives the box look (113x).
+        # Quads still need the shell (the quad remesher's input).
+        surface_first = (cfg.watertight and cfg.smart_density and cfg.smart_engine in ("qem", "hardsurface")
+                         and not cfg.quads)
+        if cfg.watertight and not surface_first:
+            V, F = self._shell(original, backend)
+        elif surface_first:
+            V, F = np.asarray(original.vertices), np.asarray(original.faces)
+            self._log("[shell] deferred (smart density: simplify the surface, then close it)")
         else:
             V, F = np.asarray(original.vertices), np.asarray(original.faces)
             self._log("[shell] skipped (surface mode)")
@@ -134,10 +137,45 @@ class AutoRetopo:
         base_V, base_F = V, F   # what the quad remesher starts from, too
         feat = cfg.preserve_features
         smart_info = None
-        if cfg.smart_density and (cfg.smart_engine == "qem" or adaptive.available()):
+        watertight_route = "shell" if cfg.watertight else None
+        if cfg.smart_density and (cfg.smart_engine in ("qem", "hardsurface") or adaptive.available()):
             smart_info = self._smart_remesh(V, F, original)
+        if surface_first and smart_info is not None:
+            Vc, Fc = remesh.close_surface(smart_info["V"], smart_info["F"], verbose=cfg.verbose)
+            if trimesh.Trimesh(Vc, Fc, process=False).is_watertight:
+                smart_info["V"], smart_info["F"] = Vc, Fc
+                watertight_route = "surface"
+                self._log("[smart] simplified surface closed: no voxel shell needed")
+            else:
+                closed = None
+                if smart_info.get("engine") == "hardsurface":
+                    # Meshes of many touching pieces (asset 104: 108) weld into
+                    # junctions meshoptimizer turns into hundreds of
+                    # non-manifold edges; quadric decimation closes those.
+                    self._log("[smart] the Hard surface result does not close; trying Game low poly")
+                    alt = self._smart_qem(V, F, original)
+                    if alt is not None:
+                        Vc, Fc = remesh.close_surface(alt["V"], alt["F"], verbose=cfg.verbose)
+                        if trimesh.Trimesh(Vc, Fc, process=False).is_watertight:
+                            alt["V"], alt["F"] = Vc, Fc
+                            alt["fallback_from"] = "hardsurface"
+                            closed = alt
+                if closed is not None:
+                    smart_info = closed
+                    watertight_route = "surface"
+                else:
+                    # e.g. a soup of loose fragments: the shell is what closes those
+                    self._log("[smart] the simplified surface does not close; building the voxel shell")
+                    V, F = self._shell(original, backend)
+                    base_V, base_F = V, F
+                    smart_info = self._smart_remesh(V, F, original)
+        elif surface_first:
+            V, F = self._shell(original, backend)
+            base_V, base_F = V, F
         if smart_info is not None:
             V, F = smart_info.pop("V"), smart_info.pop("F")
+            if watertight_route:
+                smart_info["watertight_route"] = watertight_route
             self._log(f"[smart] {len(F)} faces, {smart_info['tips']} extremities boosted")
         else:
             V, F = remesh.isotropic_remesh(
@@ -163,7 +201,8 @@ class AutoRetopo:
         # original and a closest-point snap on noisy hard surfaces hurts.
         t0 = time.time()
         do_project = cfg.project and (cfg.watertight or not cfg.preserve_features)
-        if smart_info is not None and smart_info.get("engine") == "qem" and not cfg.watertight:
+        if smart_info is not None and smart_info.get("engine") in ("qem", "hardsurface") and (
+                not cfg.watertight or smart_info.get("watertight_route") == "surface"):
             # Quadric decimation already put each vertex where it best fits the
             # original; snapping them onto the surface would only add error.
             # (With watertight they fit the shell, so projection still runs.)
@@ -185,10 +224,18 @@ class AutoRetopo:
                 relax_strength=(0.0 if smart_info is not None else cfg.relax_strength),
                 device=cfg.device)
 
+        # Hard surface makes long thin triangles on purpose (a flat panel in a
+        # few faces): only truly degenerate ones may go, or the panels get holes
+        # (tractor 352: 218 open edges with the default threshold).
+        sliver_quality = 1e-6 if (smart_info or {}).get("engine") == "hardsurface" else 0.02
+
         def seal(V, F):
             if cfg.watertight:
+                if smart_info is not None:
+                    # a simplified shell can still come out with non-manifold edges
+                    return remesh.close_surface(V, F, verbose=cfg.verbose)
                 return remesh.finalize_watertight(V, F, verbose=cfg.verbose)
-            return remesh.clean_slivers(V, F)
+            return remesh.clean_slivers(V, F, min_quality=sliver_quality)
 
         V, F = seal(V, F)
         t["project"] = time.time() - t0
@@ -208,8 +255,15 @@ class AutoRetopo:
                                       else f"skipped: {mirror_info.get('reason')}"))
             t["mirror"] = time.time() - t0
 
-        result_mesh = trimesh.Trimesh(V, F, process=False)
-        result_mesh.fix_normals()
+        if smart_info is not None and smart_info.get("engine") in ("qem", "hardsurface"):
+            # fix_normals turns whole regions inside out where simplification
+            # folded touching sheets together; orient each consistent patch by
+            # the original surface instead (remesh.orient_patches).
+            F = remesh.orient_patches(V, F, original)
+            result_mesh = trimesh.Trimesh(V, F, process=False)
+        else:
+            result_mesh = trimesh.Trimesh(V, F, process=False)
+            result_mesh.fix_normals()
 
         # Stage 4 (optional): quad remesh, kept only if it passes the guard
         quad_faces, quad_info = None, None
@@ -246,6 +300,8 @@ class AutoRetopo:
         cfg = self.cfg
         if cfg.smart_engine == "qem":
             return self._smart_qem(V, F, original)
+        if cfg.smart_engine == "hardsurface":
+            return self._smart_meshopt(V, F, original)
         try:
             proxy_faces = max(adaptive.PROXY_FACES, 4 * int(cfg.target_faces))
             if len(F) > 1.2 * proxy_faces:
@@ -281,6 +337,61 @@ class AutoRetopo:
             if self._parts is not None:
                 info["parts"] = {"weighted": len([w for w in cfg.part_weights.values() if float(w) != 1.0])}
             return {"V": out[0], "F": out[1], "engine": "remesh", "anisotropic": bool(adaptive.ANISOTROPY), **info}
+        except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
+            self._log(f"[smart] failed ({exc}); classic remesh")
+            return None
+
+    def _shell(self, original, backend):
+        """The voxel shell: a closed surface around the original (stage 1)."""
+        cfg = self.cfg
+        self._log(f"[shell] backend={backend.name} (device={cfg.device})")
+        res = cfg.shell_resolution
+        fitted, peak_mb = shell.fit_resolution_to_budget(original, res, cfg.max_memory_gb)
+        if fitted != res:
+            self._log(f"[shell] resolution {res} -> {fitted} to fit "
+                      f"{cfg.max_memory_gb:.1f} GB budget (est. peak {peak_mb:.0f} MB)")
+        V, F = shell.voxel_shell(original, fitted, cfg.shell_close_iter,
+                                 cfg.shell_smooth, cfg.shell_samples_per_pitch,
+                                 taubin_steps=cfg.shell_taubin, device=cfg.device)
+        V, F = shell.largest_component(V, F)
+        self._log(f"[shell] {len(F)} faces (watertight base)")
+        return V, F
+
+    def _smart_meshopt(self, V, F, original):
+        """Smart density, "Hard surface" style: meshoptimizer simplification
+        of the welded surface (remesh.decimate_meshopt). Importance goes through
+        region budgets: the saved parts with their detail factors when set,
+        else the skeleton's extremity boost binned into regions (weight =
+        sqrt of the bin's mean boost -- the full boost gave the girl's head
+        38% of the budget)."""
+        cfg = self.cfg
+        try:
+            welded = trimesh.Trimesh(np.asarray(V, float), np.asarray(F, np.int64), process=False)
+            welded.merge_vertices()
+            V, F = np.asarray(welded.vertices), np.asarray(welded.faces)
+            region, weights, tips = None, None, 0
+            if self._parts is not None:
+                region = self._parts_at(V)
+                weights = {int(k): float(v) for k, v in cfg.part_weights.items()}
+            else:
+                try:
+                    from ..shape_skeleton import run_shape_skeleton
+                    from ...schemas import ShapeSkeletonOptions
+                    boost, tips = adaptive.extremity_boost(run_shape_skeleton(original, ShapeSkeletonOptions()), V)
+                    if tips:
+                        region = np.digitize(boost, [1.25, 2.0, 3.0, 4.0])
+                        weights = {int(b): float(np.sqrt(boost[region == b].mean()))
+                                   for b in np.unique(region)}
+                except Exception as exc:  # noqa: BLE001 -- unweighted still works
+                    self._log(f"[smart] no skeleton ({exc}); unweighted")
+            out = remesh.decimate_meshopt(V, F, int(cfg.target_faces), region, weights)
+            if out is None or len(out[1]) == 0:
+                return None
+            info = {"tips": int(tips), "engine": "hardsurface", "anisotropic": True}
+            if self._parts is not None:
+                info["parts"] = {"weighted": len([w for w in cfg.part_weights.values() if float(w) != 1.0]),
+                                 "faces": {str(k): v for k, v in (out[2] or {}).items()}}
+            return {"V": out[0], "F": out[1], **info}
         except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
             self._log(f"[smart] failed ({exc}); classic remesh")
             return None

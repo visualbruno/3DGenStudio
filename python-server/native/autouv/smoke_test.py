@@ -172,8 +172,21 @@ def main():
     if lib.autouv_closest_dist(q, 2, V, nv, F, nf, dist) != 0 or dist[0] > 1e-9 or not (0.0 < dist[1] <= 0.25 + 1e-9):
         fail(f"autouv_closest_dist: {dist[0]}, {dist[1]}")
 
+    # meshoptimizer simplification of the patch (Auto Retopo "Hard surface")
+    lib.autouv_simplify.restype = ctypes.c_int
+    lib.autouv_simplify.argtypes = [vp, i64, vp, i64, i64, ctypes.c_float, ctypes.c_uint, vp, vp,
+                                    ctypes.POINTER(i64), ctypes.POINTER(ctypes.c_float)]
+    Vf = (ctypes.c_float * (3 * nv))(*[float(x) for x in V])
+    Fu = (ctypes.c_uint * (3 * nf))(*[int(x) for x in F])
+    outF = (ctypes.c_uint * (3 * nf))()
+    sf, se = i64(0), ctypes.c_float(0.0)
+    if lib.autouv_simplify(Vf, nv, Fu, nf, 100, ctypes.c_float(1.0), 0, None, outF, ctypes.byref(sf), ctypes.byref(se)) != 0:
+        fail("autouv_simplify returned an error")
+    if not (20 <= sf.value <= 110):
+        fail(f"autouv_simplify: {sf.value} faces for a 100-face target on the patch")
+
     print(f"OK: {path} (ABI {abi}); grid layout angle {angle_d:.4f}, area {area_d:.4f}; remesh {rf.value} faces; "
-          f"distance {dist[1]:.4f}")
+          f"distance {dist[1]:.4f}; simplify {sf.value} faces")
 
 
 if __name__ == "__main__":

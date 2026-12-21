@@ -5323,7 +5323,9 @@ export default function MeshEditorPage() {
         // adaptive face sizes (absent when off, or when it fell back to the classic remesh)
         const smart = m?.smart_density
         if (smart) {
-          const style = smart.engine === 'remesh' ? 'Even triangles' : 'Game low poly'
+          const style = (smart.engine === 'remesh' ? 'Even triangles' : smart.engine === 'hardsurface' ? 'Hard surface' : 'Game low poly')
+            // Hard surface that would not close into a watertight mesh
+            + (smart.fallback_from === 'hardsurface' ? ' (Hard surface could not be closed)' : '')
           rows.push({
             label: 'Smart density',
             value: `${style}, ${smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'no limbs found'}`

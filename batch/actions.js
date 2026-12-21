@@ -240,8 +240,9 @@ const ACTION_DESCRIPTORS = {
         { min: 0, max: 128, step: 0.5 }),
       // Remesh
       toggle('smart_density', 'Smart density', true, 'More faces on hands, head and other extremities the shape skeleton finds, the rest spent as the Style below decides. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on'),
-      choice('smart_engine', 'Smart density style', 'qem', 'Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful.', [
+      choice('smart_engine', 'Smart density style', 'qem', 'Hard surface: Keeps original vertices (meshoptimizer): flat panels become a few long triangles and box edges stay crisp, the look of Optimize; best on vehicles, props and buildings, can leave spikes on thin cloth. Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful.', [
         { value: 'qem', label: 'Game low poly' },
+        { value: 'hardsurface', label: 'Hard surface' },
         { value: 'remesh', label: 'Even triangles' }
       ]),
       toggle('adaptive', 'Curvature-adaptive', true, 'Spend more faces where the surface bends (classic remesh)'),

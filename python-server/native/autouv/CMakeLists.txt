@@ -80,7 +80,10 @@ endif()
 set(AUTOUV_PLATFORM_TAG "${_os}-${_arch}" CACHE STRING "Folder under python-server/bin")
 set(AUTOUV_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../../bin/${AUTOUV_PLATFORM_TAG}")
 
-add_library(autouv_native SHARED src/flatten.cpp src/chart.cpp src/segment.cpp src/pack.cpp src/unfold.cpp src/remesh.cpp)
+# third_party/meshoptimizer: the simplifier of meshoptimizer v1.3 (MIT, see its
+# LICENSE.md), vendored as-is for src/simplify.cpp (Auto Retopo "Hard surface").
+add_library(autouv_native SHARED src/flatten.cpp src/chart.cpp src/segment.cpp src/pack.cpp src/unfold.cpp src/remesh.cpp
+  src/simplify.cpp third_party/meshoptimizer/simplifier.cpp third_party/meshoptimizer/allocator.cpp)
 target_include_directories(autouv_native SYSTEM PRIVATE "${EIGEN_INCLUDE}")
 # MPL2-only Eigen (no LGPL parts), and no Eigen-internal threads: the caller
 # decides the parallelism.

@@ -388,9 +388,10 @@ export default function AutoRetopoToolsPanel({
           onChange={v => setOption('smart_engine', v)} disabled={fieldsDisabled || !o.smart_density}
           options={[
             { value: 'qem', label: 'Game low poly' },
+            { value: 'hardsurface', label: 'Hard surface' },
             { value: 'remesh', label: 'Even triangles' },
           ]}
-          hint="Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful." />
+          hint="Hard surface: Keeps original vertices (meshoptimizer): flat panels become a few long triangles and box edges stay crisp, the look of Optimize; best on vehicles, props and buildings, can leave spikes on thin cloth. Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful." />
         <ToggleField label="Curvature-adaptive" value={o.adaptive}
           onChange={v => setOption('adaptive', v)} disabled={fieldsDisabled || o.smart_density}
           hint="More faces where the surface bends" />

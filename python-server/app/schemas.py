@@ -170,12 +170,13 @@ class AutoRetopoOptions(BaseModel):
         description="Detail per Smart Segmentation part, used with smart_density when the request carries the parts "
                     "file: {part label: factor}, 1 = its natural share of the face budget, 2 = about twice, 0.5 = "
                     "half. Unlisted parts stay at 1; the total face budget does not change.")
-    smart_engine: Literal["qem", "remesh"] = Field(
+    smart_engine: Literal["qem", "hardsurface", "remesh"] = Field(
         default="qem",
-        description="Smart density style. 'qem' (Game low poly): importance-weighted quadric decimation -- big flat "
-                    "faces, edges kept on sharp creases, vertices placed where they best fit; the most faithful. "
-                    "'remesh' (Even triangles): the C++ adaptive remesher -- evenly shaped triangles, every vertex on "
-                    "the surface; for sculpting / subdivision / simulation.")
+        description="Smart density style. 'qem' (Game low poly): importance-weighted quadric decimation -- vertices "
+                    "placed where they best fit, clean on organic shapes and thin cloth. 'hardsurface' (Hard surface): "
+                    "meshoptimizer -- keeps original vertices, flat panels become a few long triangles, box edges stay "
+                    "crisp; can leave spikes on thin cloth. 'remesh' (Even triangles): the C++ adaptive remesher -- "
+                    "evenly shaped triangles, every vertex on the surface; for sculpting / subdivision / simulation.")
     remesh_iters: int = Field(default=5, ge=1, le=100, description="Isotropic remesh iterations.")
     feature_deg: float = Field(default=30.0, ge=0.0, le=180.0, description="Crease angle preserved as a feature.")
     calibrate_passes: int = Field(default=1, ge=0, le=10, description="Extra full remesh passes allowed when the first lands more than ~10% under target_faces (edge length re-derived; nothing else changes). 0 disables.")

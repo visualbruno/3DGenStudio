@@ -360,16 +360,153 @@ def decimate_part_budgets(V, F, target_faces, face_part, part_weight, vertex_wei
         if int((labels_of(ms) == p).sum()) <= budget[p]:
             continue
         ms.compute_selection_by_condition_per_face(condselect=f"fq == {int(p)}")
+        # Topology is always preserved here: the no-topology retry the global
+        # passes use opened holes along part borders (tractor 352: 35 open
+        # edges, Hausdorff 4.4%). A part that cannot shrink further stays a
+        # little over its budget instead.
         quadric_collapse(ms, max(1, budget[p]), preservetopology=True, selected=True, **common)
-        if int((labels_of(ms) == p).sum()) > budget[p] * 1.2:
-            # stuck on topology, as in decimate_to_target
-            ms.compute_selection_by_condition_per_face(condselect=f"fq == {int(p)}")
-            quadric_collapse(ms, max(1, budget[p]), preservetopology=False, selected=True, **common)
         ms.set_selection_none()
     mm = ms.current_mesh()
     final = {int(p): int(n) for p, n in zip(*np.unique(labels_of(ms), return_counts=True))}
     return np.ascontiguousarray(mm.vertex_matrix()), \
         np.ascontiguousarray(mm.face_matrix().astype(np.int64)), final
+
+
+def decimate_meshopt(V, F, target_faces, vertex_region=None, region_weight=None, options=0):
+    """meshoptimizer simplification (autouv._native.simplify) to about
+    ``target_faces``, with a face budget per region: each region (a label per
+    VERTEX, e.g. a saved part) gets its natural share x region_weight[label],
+    rescaled to the total. Same scheme as decimate_part_budgets, with
+    meshoptimizer's vertex lock in place of pymeshlab's selection: lock every
+    vertex outside one region and only that region loses faces.
+
+    meshoptimizer keeps a subset of the vertices -- none moves -- which on
+    hard-surface meshes gives flat panels a few long triangles and keeps box
+    edges in place (the "Hard surface" style). Returns (V, F, {label: faces})
+    with unused vertices dropped, or None without the native library."""
+    from ..autouv import _native
+    V = np.asarray(V, float)
+    F = np.asarray(F, np.int64)
+    out = _native.simplify(V, F, target_faces, options=options)
+    if out is None:
+        return None
+    kept = out[0]
+    per_region = None
+    weights = {int(k): float(v) for k, v in (region_weight or {}).items()}
+    if vertex_region is not None and any(w != 1.0 for w in weights.values()):
+        R = np.asarray(vertex_region, np.int64).reshape(-1)
+
+        def face_region(Fk):
+            r = R[Fk]
+            return np.where(r[:, 1] == r[:, 2], r[:, 1], r[:, 0])   # majority of the corners
+
+        def counts(Fk):
+            return {int(p): int(n) for p, n in zip(*np.unique(face_region(Fk), return_counts=True))}
+
+        natural = counts(kept)
+        raw = {p: n * weights.get(p, 1.0) for p, n in natural.items()}
+        scale = float(target_faces) / max(sum(raw.values()), 1.0)
+        budget = {p: max(8, int(round(r * scale))) for p, r in raw.items()}
+        ratio = max(budget[p] / natural[p] for p in budget)
+        if ratio > 1.02:
+            kept = _native.simplify(V, F, min(len(F), int(np.ceil(target_faces * ratio * 1.05))), options=options)[0]
+        have = counts(kept)
+        for p in sorted(budget, key=lambda q: -(have.get(q, 0) - budget[q])):
+            n_p = counts(kept).get(p, 0)
+            if n_p <= budget[p]:
+                continue
+            kept = _native.simplify(V, kept, len(kept) - (n_p - budget[p]), options=options, lock=(R != p))[0]
+        per_region = counts(kept)
+    used = np.unique(kept)
+    remap = np.full(len(V), -1, np.int64)
+    remap[used] = np.arange(len(used))
+    return np.ascontiguousarray(V[used]), np.ascontiguousarray(remap[kept]), per_region
+
+
+def orient_patches(V, F, reference):
+    """Face orientation for the smart density styles, in place of trimesh's
+    fix_normals: split (V, F) into patches whose triangles are consistently
+    wound with each other, and flip each patch whose area-weighted vote
+    against the nearby normals of ``reference`` (the original mesh) says it
+    faces inward. Returns F.
+
+    fix_normals makes the winding globally consistent, but where simplification
+    folded two touching sheets together (welded parts) no consistent winding
+    exists, and it flips whole regions inside out: tractor 352 at 10k, Hard
+    surface, came out with 1,516 triangles facing against the original (the
+    hood side, the cab) -- with the patch vote, 6 triangles flipped back and
+    nothing else touched. A patch's majority is robust where a single
+    triangle's normal is not (long thin triangles, thin parts)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    V = np.asarray(V, float)
+    F = np.array(F, np.int64)
+    nf = len(F)
+    if nf == 0:
+        return F
+    d = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    fid = np.tile(np.arange(nf), 3)
+    key = np.sort(d, axis=1)
+    order = np.lexsort((key[:, 1], key[:, 0]))
+    key, d, fid = key[order], d[order], fid[order]
+    eq = np.all(key[1:] == key[:-1], axis=1)
+    # edges shared by exactly two faces
+    pair = eq & ~np.r_[eq[1:], False] & ~np.r_[False, eq[:-1]]
+    i = np.flatnonzero(pair)
+    consistent = d[i, 0] == d[i + 1, 1]   # the neighbour runs the shared edge the other way
+    a, b = fid[i][consistent], fid[i + 1][consistent]
+    n, label = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(nf, nf)), directed=False)
+    ref_V = np.asarray(reference.vertices, float)
+    ref_F = np.asarray(reference.faces, np.int64)
+    ref_n = np.cross(ref_V[ref_F[:, 1]] - ref_V[ref_F[:, 0]], ref_V[ref_F[:, 2]] - ref_V[ref_F[:, 0]])
+    ref_n /= np.linalg.norm(ref_n, axis=1, keepdims=True) + 1e-30
+    _, j = cKDTree(ref_V[ref_F].mean(axis=1)).query(V[F].mean(axis=1), workers=-1)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])   # |fn| = 2 x area
+    vote = np.bincount(label, weights=np.einsum("ij,ij->i", fn, ref_n[j]), minlength=n)
+    flip = (vote < 0)[label]
+    F[flip] = F[flip][:, ::-1]
+    return F
+
+
+def close_surface(V, F, verbose=False):
+    """Close a simplified surface into a watertight mesh, or return it as
+    closed as it gets. Used by the simplify-then-close watertight route.
+
+    finalize_watertight alone leaves non-manifold edges (a simplified tractor
+    kept all 43). What closes it, measured on that tractor: the Repair tool's
+    surgical pass (remove the faces on non-manifold edges, close holes), then
+    finalize_watertight -- and when a pinched hole still closes into one
+    non-manifold edge (it does, every round), drop the ring of faces around
+    that edge and close again: 10 faces of 10,000 lost, watertight."""
+    import trimesh as _tm
+    from ..repair import run_repair
+    from ...schemas import RepairOptions
+
+    if _tm.Trimesh(np.asarray(V, float), np.asarray(F, np.int64), process=False).is_watertight:
+        return np.asarray(V, float), np.asarray(F, np.int64)
+
+    def nonmanifold(F):
+        e = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+        u, k = np.unique(e, axis=0, return_counts=True)
+        return u[k > 2]
+
+    out = run_repair(_tm.Trimesh(np.asarray(V, float), np.asarray(F, np.int64), process=False),
+                     RepairOptions(method="remove", close_holes=True, max_hole_size=1000, weld=True,
+                                   preserve_uv=False))[0]
+    V, F = finalize_watertight(np.asarray(out.vertices), np.asarray(out.faces), verbose=verbose)
+    for rings in (1, 2):
+        bad = nonmanifold(F)
+        if len(bad) == 0:
+            break
+        verts = np.unique(bad)
+        for _ in range(rings - 1):
+            verts = np.unique(F[np.isin(F, verts).any(axis=1)])
+        V2, F2 = finalize_watertight(V, F[~np.isin(F, verts).any(axis=1)], verbose=verbose)
+        if _tm.Trimesh(V2, F2, process=False).is_watertight or rings == 2:
+            V, F = V2, F2
+            break
+    return V, F
 
 
 def finalize_watertight(V, F, close_holes=1000, verbose=False):
