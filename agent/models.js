@@ -4,7 +4,9 @@
 //   anthropic    the Models API, filtered to models that take adaptive thinking
 //                (the provider always sends it); effort levels from each
 //                model's capabilities
-//   claude_code  the current Claude models by full name (`--model`), effort
+//   claude_code  Claude Code's aliases first (`opus`, `sonnet`... always the
+//                newest of each line, so a new release needs no code change),
+//                then the current models by full name (`--model`), effort
 //                low..max (`--effort`, checked against `claude --help` 2.1.x)
 //   openai       GET /v1/models, chat models only; reasoning effort is offered
 //                but a model may refuse it (the provider then retries without)
@@ -19,12 +21,23 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OPENAI_EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
 // Current Claude models (newest first). Every one takes adaptive thinking and
-// effort low..max.
+// effort low..max. Update this list when Anthropic releases a model (the
+// Claude API provider lists them itself; Claude Code also has the aliases).
 const CLAUDE_MODELS = [
   { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6' },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' }
+].map(m => ({ ...m, efforts: EFFORTS }));
+
+// Claude Code resolves these to the newest model of each line itself.
+const CLAUDE_CODE_ALIASES = [
+  { id: 'fable', label: 'Latest Fable' },
+  { id: 'opus', label: 'Latest Opus' },
+  { id: 'sonnet', label: 'Latest Sonnet' },
+  { id: 'haiku', label: 'Latest Haiku' }
 ].map(m => ({ ...m, efforts: EFFORTS }));
 
 const TTL = 10 * 60 * 1000;
@@ -95,7 +108,7 @@ export async function listModels(settings, provider) {
     return { provider, ...out, efforts: EFFORTS, custom: true, ...defaults, defaultModel: defaults.defaultModel || 'claude-opus-5-5', defaultEffort: agent.effort || 'medium' };
   }
   if (provider === 'claude_code') {
-    return { provider, models: CLAUDE_MODELS, efforts: EFFORTS, custom: true, ...defaults };
+    return { provider, models: [...CLAUDE_CODE_ALIASES, ...CLAUDE_MODELS], efforts: EFFORTS, custom: true, ...defaults };
   }
   if (provider === 'codex') {
     return { provider, models: [], efforts: OPENAI_EFFORTS.slice(1), custom: true, ...defaults, note: 'Type a Codex model name, or keep Codex\'s default.' };
