@@ -471,6 +471,7 @@ export const DEFAULT_AUTO_RETOPO_OPTIONS = {
   shell_samples_per_pitch: 2,
   max_memory_gb: 4,
   smart_density: true,
+  smart_engine: 'qem',
   adaptive: true,
   remesh_iters: 5,
   feature_deg: 30,

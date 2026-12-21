@@ -280,7 +280,14 @@ export default function AutoRetopoToolsPanel({
         <span className="mesh-editor-panel__section-title">Remesh</span>
         <ToggleField label="Smart density" value={o.smart_density}
           onChange={v => setOption('smart_density', v)} disabled={fieldsDisabled}
-          hint="Adaptive face sizes from the C++ remesher: more faces on hands, head and other extremities and wherever the shape is off, triangles stretched along flat directions (an arm, a dress) and lined up with creases. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on" />
+          hint="More faces on hands, head and other extremities the shape skeleton finds, the rest spent as the Style below decides. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on" />
+        <SelectField label="Style" value={o.smart_engine}
+          onChange={v => setOption('smart_engine', v)} disabled={fieldsDisabled || !o.smart_density}
+          options={[
+            { value: 'qem', label: 'Game low poly' },
+            { value: 'remesh', label: 'Even triangles' },
+          ]}
+          hint="Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful." />
         <ToggleField label="Curvature-adaptive" value={o.adaptive}
           onChange={v => setOption('adaptive', v)} disabled={fieldsDisabled || o.smart_density}
           hint="More faces where the surface bends" />

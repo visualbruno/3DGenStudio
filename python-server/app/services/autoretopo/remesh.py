@@ -100,6 +100,28 @@ def isotropic_remesh(V, F, target_faces, adaptive=True, iters=5,
     return np.ascontiguousarray(Vb), np.ascontiguousarray(Fb.astype(np.int64))
 
 
+# pymeshlab's quadric decimation keeps the LAST value of every parameter a call
+# leaves out (static state inside MeshLab), not the documented default: after
+# one weighted call (decimate_weighted), every later decimation in the same
+# process weighted by garbage vertex quality -- classic Auto Retopo on asset 313
+# went from Hausdorff 1.0% to 4.5% until the service restarted. Every call goes
+# through quadric_collapse, which spells out all of them.
+_QUADRIC_DEFAULTS = dict(targetperc=0.0, qualitythr=0.3, preserveboundary=False, boundaryweight=1.0,
+                         preservenormal=False, preservetopology=False, optimalplacement=True,
+                         planarquadric=False, planarweight=0.001, qualityweight=False, autoclean=True,
+                         selected=False)
+
+
+def quadric_collapse(ms, target_faces, **overrides):
+    """meshing_decimation_quadric_edge_collapse on the current mesh of ``ms``
+    with every parameter explicit (pymeshlab's defaults unless overridden)."""
+    unknown = set(overrides) - set(_QUADRIC_DEFAULTS)
+    if unknown:
+        raise TypeError(f"quadric_collapse: unknown parameters {sorted(unknown)}")
+    ms.meshing_decimation_quadric_edge_collapse(targetfacenum=int(target_faces),
+                                                **{**_QUADRIC_DEFAULTS, **overrides})
+
+
 def _split_nonmanifold_ms(ms):
     """Split -- never remove -- the non-manifold edges and vertices of the
     current mesh of a pymeshlab MeshSet. Only the vertex-splitting variants are
@@ -218,9 +240,8 @@ def pre_decimate(V, F, target_faces, verbose=False):
     """
     ms = ml.MeshSet()
     ms.add_mesh(ml.Mesh(np.asarray(V, float), np.asarray(F, np.int64)))
-    ms.meshing_decimation_quadric_edge_collapse(
-        targetfacenum=int(target_faces), qualitythr=0.3,
-        preservenormal=True, optimalplacement=True, autoclean=True)
+    quadric_collapse(ms, target_faces, qualitythr=0.3, preservenormal=True, optimalplacement=True,
+                     autoclean=True)
     mm = ms.current_mesh()
     if verbose:
         print(f"    pre-decimate -> {mm.face_number()} faces")
@@ -238,20 +259,48 @@ def decimate_to_target(V, F, target_faces, preserve_boundary=True):
     """
     ms = ml.MeshSet()
     ms.add_mesh(ml.Mesh(np.asarray(V, float), np.asarray(F, np.int64)))
-    ms.meshing_decimation_quadric_edge_collapse(
-        targetfacenum=int(target_faces),
-        qualitythr=0.5, preserveboundary=bool(preserve_boundary),
-        preservenormal=True, preservetopology=True, optimalplacement=True,
-        planarquadric=True, autoclean=True)
+    quadric_collapse(ms, target_faces,
+                     qualitythr=0.5, preserveboundary=bool(preserve_boundary),
+                     preservenormal=True, preservetopology=True, optimalplacement=True,
+                     planarquadric=True, autoclean=True)
     # Topology preservation can get stuck far above the budget on fragmented
     # multi-component meshes (no more legal collapses). Retry without it; the
     # finalize stage cleans up any local non-manifoldness this introduces.
     if ms.current_mesh().face_number() > target_faces * 1.2:
-        ms.meshing_decimation_quadric_edge_collapse(
-            targetfacenum=int(target_faces),
-            qualitythr=0.5, preserveboundary=bool(preserve_boundary),
-            preservenormal=True, preservetopology=False, optimalplacement=True,
-            planarquadric=True, autoclean=True)
+        quadric_collapse(ms, target_faces,
+                         qualitythr=0.5, preserveboundary=bool(preserve_boundary),
+                         preservenormal=True, preservetopology=False, optimalplacement=True,
+                         planarquadric=True, autoclean=True)
+    mm = ms.current_mesh()
+    return np.ascontiguousarray(mm.vertex_matrix()), \
+        np.ascontiguousarray(mm.face_matrix().astype(np.int64))
+
+
+def decimate_weighted(V, F, target_faces, weight, preserve_boundary=True):
+    """Quadric edge-collapse to ``target_faces`` with a per-vertex importance
+    ``weight`` that multiplies the collapse error (pymeshlab "Weighted
+    Simplification"): weighted areas -- hands, a face -- keep more triangles.
+
+    Quadric decimation is what makes a low poly look hand-made: each vertex
+    goes where it best fits the surface around it (often slightly off it),
+    flat panels become a few large triangles, and edges stay on sharp creases
+    because collapsing across one costs a lot. Measured at the same budget
+    against a remesher that puts every vertex ON the surface: asset 311 (a
+    girl) chamfer 0.459 -> 0.406%, Hausdorff 1.21 -> 0.73%, normal error 11.5
+    -> 8.2 degrees; a tractor (352) gets crisp boxes and round wheels."""
+    q = np.asarray(weight, np.float64).reshape(-1)
+    if len(q) != len(V):
+        raise ValueError("decimate_weighted: one weight per vertex")
+    ms = ml.MeshSet()
+    ms.add_mesh(ml.Mesh(np.asarray(V, float), np.asarray(F, np.int64), v_scalar_array=q))
+    common = dict(qualitythr=0.5, preserveboundary=bool(preserve_boundary),
+                  preservenormal=True, optimalplacement=True, planarquadric=True, autoclean=True,
+                  qualityweight=True)
+    quadric_collapse(ms, target_faces, preservetopology=True, **common)
+    if ms.current_mesh().face_number() > target_faces * 1.2:
+        # topology preservation can get stuck on fragmented meshes (as in
+        # decimate_to_target)
+        quadric_collapse(ms, target_faces, preservetopology=False, **common)
     mm = ms.current_mesh()
     return np.ascontiguousarray(mm.vertex_matrix()), \
         np.ascontiguousarray(mm.face_matrix().astype(np.int64))

@@ -162,11 +162,15 @@ class AutoRetopoOptions(BaseModel):
     # --- clean topology (field-adaptive isotropic remeshing) ---
     adaptive: bool = Field(default=True, description="Curvature-adaptive density (more faces where it bends).")
     smart_density: bool = Field(default=True,
-                                description="Adaptive face sizes (C++ remesher): more faces on hands, head and other "
-                                            "extremities found by the shape skeleton and wherever the measured error is "
-                                            "high, triangles stretched up to 4:1 along the flatter curvature direction; "
-                                            "hits the face budget without quadric decimation, which is what "
-                                            "thins or removes fingers. Off = the previous uniform remesh + decimation.")
+                                description="Importance-aware face budget: more faces on hands, head and other "
+                                            "extremities found by the shape skeleton, the rest spent as smart_engine "
+                                            "decides. Off = the previous uniform remesh + decimation.")
+    smart_engine: Literal["qem", "remesh"] = Field(
+        default="qem",
+        description="Smart density style. 'qem' (Game low poly): importance-weighted quadric decimation -- big flat "
+                    "faces, edges kept on sharp creases, vertices placed where they best fit; the most faithful. "
+                    "'remesh' (Even triangles): the C++ adaptive remesher -- evenly shaped triangles, every vertex on "
+                    "the surface; for sculpting / subdivision / simulation.")
     remesh_iters: int = Field(default=5, ge=1, le=100, description="Isotropic remesh iterations.")
     feature_deg: float = Field(default=30.0, ge=0.0, le=180.0, description="Crease angle preserved as a feature.")
     calibrate_passes: int = Field(default=1, ge=0, le=10, description="Extra full remesh passes allowed when the first lands more than ~10% under target_faces (edge length re-derived; nothing else changes). 0 disables.")

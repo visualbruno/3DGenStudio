@@ -663,7 +663,18 @@ export default function WorkspaceRetopoPanel({
         <NumberInput label="Taubin polish" value={retopo.shell_taubin} min={0} max={100} step={1} onChange={value => setOptions('retopo', { shell_taubin: value })} disabled={!retopo.watertight} hint="Taubin smoothing steps on the dense shell (0 disables)." />
         <NumberInput label="Samples / pitch" value={retopo.shell_samples_per_pitch} min={1} max={8} step={0.5} onChange={value => setOptions('retopo', { shell_samples_per_pitch: value })} disabled={!retopo.watertight} hint="Surface sampling density; 2 or more guarantees gap-free voxel coverage." />
         <NumberInput label="Max memory (GB)" value={retopo.max_memory_gb} min={0} max={128} step={0.5} onChange={value => setOptions('retopo', { max_memory_gb: value })} disabled={!retopo.watertight} hint="Auto-lowers the shell resolution to fit this budget (0 disables)." />
-        <Switch label="Smart density" value={retopo.smart_density} onChange={value => setOptions('retopo', { smart_density: value })} hint="Adaptive face sizes (C++ remesher): more faces on hands, head and other extremities and wherever the shape is off, triangles stretched along flat directions and lined up with creases. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on." />
+        <Switch label="Smart density" value={retopo.smart_density} onChange={value => setOptions('retopo', { smart_density: value })} hint="More faces on hands, head and other extremities the shape skeleton finds, the rest spent as the Style below decides. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on." />
+        <Select
+          label="Style"
+          value={retopo.smart_engine}
+          onChange={value => setOptions('retopo', { smart_engine: value })}
+          disabled={!retopo.smart_density}
+          options={[
+            { value: 'qem', label: 'Game low poly' },
+            { value: 'remesh', label: 'Even triangles' },
+          ]}
+          hint="Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful."
+        />
         <Switch label="Curvature-adaptive" value={retopo.adaptive} onChange={value => setOptions('retopo', { adaptive: value })} disabled={retopo.smart_density} hint="More faces where the surface bends." />
         <NumberInput label="Remesh iterations" value={retopo.remesh_iters} min={1} max={100} step={1} onChange={value => setOptions('retopo', { remesh_iters: value })} hint="Isotropic remesh passes. Fewer is faster; 5 measured as good as 10 on the meshes tested." />
         <NumberInput label="Feature angle (°)" value={retopo.feature_deg} min={0} max={180} step={1} onChange={value => setOptions('retopo', { feature_deg: value })} hint="Crease angle kept as a feature while remeshing." />

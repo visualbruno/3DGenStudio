@@ -48,9 +48,11 @@ def _decimate(mesh: trimesh.Trimesh, target_faces: int) -> trimesh.Trimesh:
     try:
         ms = ml.MeshSet()
         ms.add_mesh(ml.Mesh(np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)))
-        ms.meshing_decimation_quadric_edge_collapse(
-            targetfacenum=int(target_faces), qualitythr=0.3,
-            preservenormal=True, optimalplacement=True, autoclean=True)
+        # every parameter explicit: pymeshlab keeps values left out from the
+        # previous call (see autoretopo.remesh.quadric_collapse)
+        from .autoretopo.remesh import quadric_collapse
+        quadric_collapse(ms, target_faces, qualitythr=0.3, preservenormal=True,
+                         optimalplacement=True, autoclean=True)
         mm = ms.current_mesh()
         return trimesh.Trimesh(np.asarray(mm.vertex_matrix()),
                                np.asarray(mm.face_matrix(), np.int64), process=False)

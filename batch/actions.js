@@ -239,7 +239,11 @@ const ACTION_DESCRIPTORS = {
         'Auto-lower the shell resolution to fit this budget (0 disables). Worth keeping on in a batch, where one oversized mesh would otherwise stall the whole run.',
         { min: 0, max: 128, step: 0.5 }),
       // Remesh
-      toggle('smart_density', 'Smart density', true, 'Adaptive face sizes (C++ remesher): more faces on hands, head and other extremities and wherever the shape is off, triangles stretched along flat directions and lined up with creases. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on'),
+      toggle('smart_density', 'Smart density', true, 'More faces on hands, head and other extremities the shape skeleton finds, the rest spent as the Style below decides. Curvature-adaptive, Remesh iterations, Feature angle and Calibrate passes are not used while it is on'),
+      choice('smart_engine', 'Smart density style', 'qem', 'Game low poly: Big flat faces where the surface is flat, edges kept on sharp creases, every vertex placed where it best fits (importance-weighted quadric decimation): the most faithful result and the look of a hand-made low poly. Some triangles are long and thin. Even triangles: Evenly shaped triangles (stretched along flat directions), every vertex on the surface (C++ adaptive remesher): for sculpting, subdivision or simulation; a little less faithful.', [
+        { value: 'qem', label: 'Game low poly' },
+        { value: 'remesh', label: 'Even triangles' }
+      ]),
       toggle('adaptive', 'Curvature-adaptive', true, 'Spend more faces where the surface bends (classic remesh)'),
       number('remesh_iters', 'Remesh iterations', 5, 'Isotropic remesh passes', { min: 1, max: 100, step: 1 }),
       number('feature_deg', 'Feature angle (°)', 30, 'Crease angle preserved as a feature', { min: 0, max: 180, step: 1 }),

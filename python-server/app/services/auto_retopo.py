@@ -26,6 +26,7 @@ def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=
         max_memory_gb=options.max_memory_gb,
         adaptive=options.adaptive,
         smart_density=options.smart_density,
+        smart_engine=options.smart_engine,
         remesh_iters=options.remesh_iters,
         feature_deg=options.feature_deg,
         calibrate_passes=options.calibrate_passes,

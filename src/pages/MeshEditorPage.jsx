@@ -5222,9 +5222,10 @@ export default function MeshEditorPage() {
         // adaptive face sizes (absent when off, or when it fell back to the classic remesh)
         const smart = m?.smart_density
         if (smart) {
+          const style = smart.engine === 'remesh' ? 'Even triangles' : 'Game low poly'
           rows.push({
             label: 'Smart density',
-            value: smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'Curvature only (no limbs found)',
+            value: `${style}, ${smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'no limbs found'}`,
           })
         }
         const quad = stats?.tool?.quad

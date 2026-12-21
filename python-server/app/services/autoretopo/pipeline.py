@@ -124,7 +124,7 @@ class AutoRetopo:
         base_V, base_F = V, F   # what the quad remesher starts from, too
         feat = cfg.preserve_features
         smart_info = None
-        if cfg.smart_density and adaptive.available():
+        if cfg.smart_density and (cfg.smart_engine == "qem" or adaptive.available()):
             smart_info = self._smart_remesh(V, F, original)
         if smart_info is not None:
             V, F = smart_info.pop("V"), smart_info.pop("F")
@@ -153,6 +153,11 @@ class AutoRetopo:
         # original and a closest-point snap on noisy hard surfaces hurts.
         t0 = time.time()
         do_project = cfg.project and (cfg.watertight or not cfg.preserve_features)
+        if smart_info is not None and smart_info.get("engine") == "qem" and not cfg.watertight:
+            # Quadric decimation already put each vertex where it best fits the
+            # original; snapping them onto the surface would only add error.
+            # (With watertight they fit the shell, so projection still runs.)
+            do_project = False
         # Two independent GPU pieces: CuPy runs the per-iteration loop (normals,
         # relax, field smoothing - ~95% of the stage), Warp the closest-point query.
         proj_gpu = [name for name, ok in (("CuPy", gpu.cuda_available()),
@@ -229,6 +234,8 @@ class AutoRetopo:
         original surface otherwise. Returns dict(V, F, tips, ...) or None, in
         which case the classic remesh runs."""
         cfg = self.cfg
+        if cfg.smart_engine == "qem":
+            return self._smart_qem(V, F, original)
         try:
             proxy_faces = max(adaptive.PROXY_FACES, 4 * int(cfg.target_faces))
             if len(F) > 1.2 * proxy_faces:
@@ -260,7 +267,40 @@ class AutoRetopo:
             if abs(len(out[1]) / float(cfg.target_faces) - 1.0) > 0.15:
                 self._log(f"[smart] {len(out[1])} faces is too far from the budget; classic remesh")
                 return None
-            return {"V": out[0], "F": out[1], "anisotropic": bool(adaptive.ANISOTROPY), **info}
+            return {"V": out[0], "F": out[1], "engine": "remesh", "anisotropic": bool(adaptive.ANISOTROPY), **info}
+        except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
+            self._log(f"[smart] failed ({exc}); classic remesh")
+            return None
+
+    def _smart_qem(self, V, F, original):
+        """Smart density, quadric engine: the skeleton's extremity boost as a
+        per-vertex weight on quadric decimation (remesh.decimate_weighted)."""
+        cfg = self.cfg
+        try:
+            # Weld first: AI meshes often arrive split along UV / normal seams,
+            # and quadric decimation keeps every such seam as a boundary, gets
+            # stuck, and its no-topology retry then tears the mesh (asset 295:
+            # 12,785 vertices on 9,911 positions -> 66 pieces, 30% lost).
+            welded = trimesh.Trimesh(np.asarray(V, float), np.asarray(F, np.int64), process=False)
+            welded.merge_vertices()
+            V, F = np.asarray(welded.vertices), np.asarray(welded.faces)
+            if len(F) > 1.2 * cfg.work_face_cap:
+                # the cheap unweighted pass first (1M -> 120k), as the quality
+                # pass would take several times longer on the full mesh
+                V, F = remesh.pre_decimate(V, F, cfg.work_face_cap)
+            skeleton = None
+            try:
+                from ..shape_skeleton import run_shape_skeleton
+                from ...schemas import ShapeSkeletonOptions
+                skeleton = run_shape_skeleton(original, ShapeSkeletonOptions())
+            except Exception as exc:  # noqa: BLE001 -- unweighted still works
+                self._log(f"[smart] no skeleton ({exc}); unweighted")
+            weight, tips = (adaptive.extremity_boost(skeleton, np.asarray(V, float)) if skeleton
+                            else (np.ones(len(V)), 0))
+            V2, F2 = remesh.decimate_weighted(V, F, int(cfg.target_faces), weight)
+            if len(F2) == 0:
+                return None
+            return {"V": V2, "F": F2, "tips": int(tips), "engine": "qem", "anisotropic": True}
         except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
             self._log(f"[smart] failed ({exc}); classic remesh")
             return None
