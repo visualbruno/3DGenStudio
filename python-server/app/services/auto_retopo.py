@@ -13,7 +13,8 @@ from .autoretopo import AutoRetopo, RetopoConfig
 from .autoretopo import gpu
 
 
-def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=None) -> tuple[trimesh.Trimesh, dict, None]:
+def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=None,
+                    parts=None) -> tuple[trimesh.Trimesh, dict, None]:
     cfg = RetopoConfig(
         target_faces=options.target_faces,
         quads=options.quads,
@@ -27,6 +28,7 @@ def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=
         adaptive=options.adaptive,
         smart_density=options.smart_density,
         smart_engine=options.smart_engine,
+        part_weights={str(k): float(v) for k, v in (options.part_weights or {}).items()},
         remesh_iters=options.remesh_iters,
         feature_deg=options.feature_deg,
         calibrate_passes=options.calibrate_passes,
@@ -48,7 +50,7 @@ def run_auto_retopo(mesh: trimesh.Trimesh, options: AutoRetopoOptions, progress=
     )
 
     try:
-        result = AutoRetopo(cfg).run(mesh, progress=progress)
+        result = AutoRetopo(cfg).run(mesh, progress=progress, part_labels=parts)
     finally:
         # Long-running server: hand each run's GPU pool back to the driver so the
         # footprint doesn't accumulate across Auto Retopo requests. Also runs on

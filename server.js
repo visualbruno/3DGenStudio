@@ -9633,9 +9633,10 @@ app.post('/api/meshes/segment', meshToolsUpload.single('meshFile'), async (req, 
   }
 });
 
-app.post('/api/meshes/auto-retopo', meshToolsUpload.single('meshFile'), async (req, res) => {
+app.post('/api/meshes/auto-retopo', meshToolsUpload.fields([{ name: 'meshFile', maxCount: 1 }, { name: 'parts', maxCount: 1 }]), async (req, res) => {
   try {
-    await proxyMeshTool('/meshes/auto-retopo', req, res);
+    // `parts`: the saved Smart Segmentation labels, read with options.part_weights
+    await proxyMeshTool('/meshes/auto-retopo', req, res, { optionalFields: ['parts'] });
   } catch (err) {
     console.error('Auto Retopo proxy failed:', err);
     if (!res.headersSent) res.status(500).json({ error: err.message || 'Auto Retopo failed' });

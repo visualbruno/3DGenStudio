@@ -306,6 +306,72 @@ def decimate_weighted(V, F, target_faces, weight, preserve_boundary=True):
         np.ascontiguousarray(mm.face_matrix().astype(np.int64))
 
 
+def decimate_part_budgets(V, F, target_faces, face_part, part_weight, vertex_weight=None,
+                          preserve_boundary=True, min_part_faces=8):
+    """Quadric decimation to ``target_faces`` with a face budget per part:
+    each part gets its natural share (what plain weighted decimation gives it)
+    times ``part_weight[label]`` (default 1), rescaled so the total stays on
+    budget. ``face_part`` is a part label per face of (V, F).
+
+    pymeshlab's weighted decimation cannot do this: it normalises the weights
+    to their range, so a 2x and a 16x weight give the same result (measured
+    on asset 353). Instead: decimate to a level where every part holds at
+    least its budget, then decimate each part on its own (selected faces only:
+    the target is then the selection's face count) down to it. Face labels
+    ride along as face quality, which decimation keeps.
+
+    Returns (V, F, {label: faces})."""
+    face_part = np.asarray(face_part, np.int64).reshape(-1)
+    if len(face_part) != len(F):
+        raise ValueError("decimate_part_budgets: one part label per face")
+    weights = {int(k): float(v) for k, v in (part_weight or {}).items()}
+    common = dict(qualitythr=0.5, preserveboundary=bool(preserve_boundary), preservenormal=True,
+                  optimalplacement=True, planarquadric=True, autoclean=True,
+                  qualityweight=vertex_weight is not None)
+
+    def decimated(target):
+        kw = {"f_scalar_array": face_part.astype(np.float64)}
+        if vertex_weight is not None:
+            kw["v_scalar_array"] = np.asarray(vertex_weight, np.float64).reshape(-1)
+        ms = ml.MeshSet()
+        ms.add_mesh(ml.Mesh(np.asarray(V, float), np.asarray(F, np.int64), **kw))
+        if target < len(F):
+            quadric_collapse(ms, target, preservetopology=True, **common)
+            if ms.current_mesh().face_number() > target * 1.2:
+                quadric_collapse(ms, target, preservetopology=False, **common)
+        return ms
+
+    def labels_of(ms):
+        return np.rint(ms.current_mesh().face_scalar_array()).astype(np.int64)
+
+    parts = np.unique(face_part)
+    ms = decimated(int(target_faces))
+    natural = {int(p): int(n) for p, n in zip(*np.unique(labels_of(ms), return_counts=True))}
+    raw = {int(p): natural.get(int(p), 0) * weights.get(int(p), 1.0) for p in parts}
+    scale = float(target_faces) / max(sum(raw.values()), 1.0)
+    budget = {p: (max(min_part_faces, int(round(r * scale))) if natural.get(p, 0) else 0) for p, r in raw.items()}
+    # a level where every part holds at least its budget
+    ratio = max((budget[p] / natural[p] for p in budget if natural.get(p, 0)), default=1.0)
+    if ratio > 1.02:
+        ms = decimated(min(len(F), int(np.ceil(target_faces * ratio * 1.05))))
+    have = labels_of(ms)
+    excess = {p: int((have == p).sum()) - budget[p] for p in budget}
+    for p in sorted(budget, key=lambda q: -excess[q]):
+        if int((labels_of(ms) == p).sum()) <= budget[p]:
+            continue
+        ms.compute_selection_by_condition_per_face(condselect=f"fq == {int(p)}")
+        quadric_collapse(ms, max(1, budget[p]), preservetopology=True, selected=True, **common)
+        if int((labels_of(ms) == p).sum()) > budget[p] * 1.2:
+            # stuck on topology, as in decimate_to_target
+            ms.compute_selection_by_condition_per_face(condselect=f"fq == {int(p)}")
+            quadric_collapse(ms, max(1, budget[p]), preservetopology=False, selected=True, **common)
+        ms.set_selection_none()
+    mm = ms.current_mesh()
+    final = {int(p): int(n) for p, n in zip(*np.unique(labels_of(ms), return_counts=True))}
+    return np.ascontiguousarray(mm.vertex_matrix()), \
+        np.ascontiguousarray(mm.face_matrix().astype(np.int64)), final
+
+
 def finalize_watertight(V, F, close_holes=1000, verbose=False):
     """Clean up after decimation + projection while preserving connectivity.
 

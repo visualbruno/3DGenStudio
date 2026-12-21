@@ -58,9 +58,19 @@ class AutoRetopo:
         if self.cfg.verbose:
             print(*a, flush=True)
 
-    def run(self, path_or_mesh, progress=None) -> RetopoResult:
+    def run(self, path_or_mesh, progress=None, part_labels=None) -> RetopoResult:
+        """``part_labels``: a Smart Segmentation part per face of the mesh
+        passed in, read with cfg.part_weights (smart density only)."""
         cfg = self.cfg
         t = {}
+        # Parts are matched by position, not face index: ingest repairs the
+        # mesh, and the stages work on a reduced copy or a voxel shell.
+        self._parts = None
+        if (part_labels is not None and cfg.part_weights and not isinstance(path_or_mesh, str)
+                and len(part_labels) == len(path_or_mesh.faces)):
+            from scipy.spatial import cKDTree
+            centres = np.asarray(path_or_mesh.triangles_center, float)
+            self._parts = (cKDTree(centres), np.asarray(part_labels, np.int64))
 
         def report(stage, frac, message=""):
             if progress is not None:
@@ -256,7 +266,8 @@ class AutoRetopo:
                 skeleton = run_shape_skeleton(original, ShapeSkeletonOptions())
             except Exception as exc:  # noqa: BLE001 -- curvature alone still works
                 self._log(f"[smart] no skeleton ({exc}); curvature only")
-            shape, info, density = adaptive.sizing_shape(proxy, int(cfg.target_faces), skeleton)
+            shape, info, density = adaptive.sizing_shape(proxy, int(cfg.target_faces), skeleton,
+                                                         part_weight=self._part_weight_at(proxy.vertices))
             out = adaptive.remesh_to_budget(proxy.vertices, proxy.faces, V, F, proxy, shape,
                                             int(cfg.target_faces), density=density, log=self._log)
             if out is None or len(out[1]) == 0:
@@ -267,10 +278,29 @@ class AutoRetopo:
             if abs(len(out[1]) / float(cfg.target_faces) - 1.0) > 0.15:
                 self._log(f"[smart] {len(out[1])} faces is too far from the budget; classic remesh")
                 return None
+            if self._parts is not None:
+                info["parts"] = {"weighted": len([w for w in cfg.part_weights.values() if float(w) != 1.0])}
             return {"V": out[0], "F": out[1], "engine": "remesh", "anisotropic": bool(adaptive.ANISOTROPY), **info}
         except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
             self._log(f"[smart] failed ({exc}); classic remesh")
             return None
+
+    def _parts_at(self, points):
+        """Part label at each point (nearest face centre of the uploaded mesh),
+        or None without parts."""
+        if self._parts is None:
+            return None
+        tree, labels = self._parts
+        _, i = tree.query(np.asarray(points, float), workers=-1)
+        return labels[i]
+
+    def _part_weight_at(self, points):
+        """cfg.part_weights at each point (1 where unset), or None."""
+        lab = self._parts_at(points)
+        if lab is None:
+            return None
+        w = {int(k): float(v) for k, v in self.cfg.part_weights.items()}
+        return np.array([w.get(int(p), 1.0) for p in lab])
 
     def _smart_qem(self, V, F, original):
         """Smart density, quadric engine: the skeleton's extremity boost as a
@@ -297,10 +327,21 @@ class AutoRetopo:
                 self._log(f"[smart] no skeleton ({exc}); unweighted")
             weight, tips = (adaptive.extremity_boost(skeleton, np.asarray(V, float)) if skeleton
                             else (np.ones(len(V)), 0))
-            V2, F2 = remesh.decimate_weighted(V, F, int(cfg.target_faces), weight)
+            face_part = self._parts_at(np.asarray(V)[np.asarray(F)].mean(axis=1)) if self._parts else None
+            info = {"tips": int(tips), "engine": "qem", "anisotropic": True}
+            if face_part is not None:
+                # per-part detail: each part's natural share x its weight
+                V2, F2, per_part = remesh.decimate_part_budgets(
+                    V, F, int(cfg.target_faces), face_part, cfg.part_weights,
+                    vertex_weight=(weight if tips else None))
+                info["parts"] = {"weighted": len([w for w in cfg.part_weights.values() if float(w) != 1.0]),
+                                 "faces": {str(k): v for k, v in per_part.items()}}
+                self._log(f"[smart] part budgets: {per_part}")
+            else:
+                V2, F2 = remesh.decimate_weighted(V, F, int(cfg.target_faces), weight)
             if len(F2) == 0:
                 return None
-            return {"V": V2, "F": F2, "tips": int(tips), "engine": "qem", "anisotropic": True}
+            return {"V": V2, "F": F2, **info}
         except Exception as exc:  # noqa: BLE001 -- the classic remesh is the fallback
             self._log(f"[smart] failed ({exc}); classic remesh")
             return None

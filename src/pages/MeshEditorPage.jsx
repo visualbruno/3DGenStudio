@@ -550,6 +550,19 @@ export default function MeshEditorPage() {
   const [autoRetopoResult, setAutoRetopoResult] = useState(null)
   const [autoUvProgress, setAutoUvProgress] = useState(null)
   const [autoRetopoProgress, setAutoRetopoProgress] = useState(null)
+  // Per-part detail for Auto Retopo's smart density: the Smart Segmentation
+  // saved with this mesh (only while it still fits the geometry), a detail
+  // factor per part, whether the viewport shows the parts, and the picked one.
+  // { status: 'none' | 'mismatch' | 'ready', key, labels, count, palette, parts }
+  const [retopoParts, setRetopoParts] = useState(null)
+  const [retopoPartWeights, setRetopoPartWeights] = useState({})
+  const [retopoShowParts, setRetopoShowParts] = useState(false)
+  const [retopoPickedPart, setRetopoPickedPart] = useState(null)
+  const retopoPartsKeyRef = useRef(null)
+  // read by the pointer handlers, which are declared before most state
+  const retopoPartsRef = useRef(null)
+  retopoPartsRef.current = { parts: retopoParts, show: retopoShowParts }
+  const retopoPickRef = useRef(null)
   // Auto Rig (SkinTokens/TokenRig) — dedicated rigging service.
   const [autoRigOptions, setAutoRigOptions] = useState(DEFAULT_AUTO_RIG_OPTIONS)
   const [autoRigRunning, setAutoRigRunning] = useState(false)
@@ -3751,6 +3764,12 @@ export default function MeshEditorPage() {
       return
     }
 
+    // Auto Retopo "Show parts": a click (not a drag, which still orbits) picks
+    // the part under the cursor; pointer-up decides which it was.
+    if (activeMenu === 'autoretopo' && retopoPartsRef.current?.show && retopoPartsRef.current.parts?.status === 'ready') {
+      retopoPickRef.current = { x: nextPoint.x, y: nextPoint.y }
+    }
+
     // Smart Segmentation: whichever tool is armed owns the left button. Merge and
     // Focus are single picks; the brush starts a stroke and captures the pointer,
     // which is what stops OrbitControls from orbiting the view out from under it.
@@ -4684,6 +4703,22 @@ export default function MeshEditorPage() {
   }, [activeMenu, applySculptStamp, applyWeightStamp, booleanPlaceMode, booleanStampBasis, brushSize, computeSculptCursorPixelRadius, computeWeightCursorPixelRadius, ensureSculptMesh, getMeshIntersection, getPointerPosition, paintBrushSize, paintColor, paintFlow, paintHardness, paintMode, paintRotation, projectionMaskBrushSize, projectionMaskEditLayerId, recompositePaintTexture, scheduleProjectionMaskPaint, sculptSpacing, sculptSteadyStroke, sculptStrength, selectionMesh, stampBrushAtUv, texturableMesh, updateMaskOverlay, weightPainting])
 
   const handleCanvasPointerUp = useCallback((event) => {
+    if (activeMenu === 'autoretopo' && retopoPickRef.current && event.button === 0) {
+      const start = retopoPickRef.current
+      retopoPickRef.current = null
+      const point = getPointerPosition(event)
+      const parts = retopoPartsRef.current?.parts
+      if (point && parts?.status === 'ready' && Math.hypot(point.x - start.x, point.y - start.y) < 5) {
+        const mesh = ensureSculptMesh()
+        const camera = cameraRef.current
+        const shell = canvasShellRef.current
+        if (mesh && camera && shell) {
+          const rect = shell.getBoundingClientRect()
+          const hit = sculptRaycastMesh(mesh, camera, point.x, point.y, rect.width, rect.height)
+          setRetopoPickedPart(hit && hit.faceIndex < parts.labels.length ? parts.labels[hit.faceIndex] : null)
+        }
+      }
+    }
     if (activeMenu === 'segmentation' && segmentStrokeRef.current) {
       if (event.button !== 0) return
       canvasShellRef.current?.releasePointerCapture?.(segmentStrokeRef.current.pointerId)
@@ -4786,7 +4821,7 @@ export default function MeshEditorPage() {
     canvasShellRef.current?.releasePointerCapture?.(dragStateRef.current.pointerId)
     dragStateRef.current = null
     setSelectionBox(null)
-  }, [activeMenu, applyProjectionMaskAsync, getPointerPosition, paintProjectionMaskDabNow, projectionLayers, projectionMaskEditLayerId, recompositePaintTexture, renderMaskPreview, selectAtPoint, selectedBone, selectWithinRectangle])
+  }, [activeMenu, applyProjectionMaskAsync, ensureSculptMesh, getPointerPosition, paintProjectionMaskDabNow, projectionLayers, projectionMaskEditLayerId, recompositePaintTexture, renderMaskPreview, selectAtPoint, selectedBone, selectWithinRectangle])
 
   const handleCanvasPointerCancel = useCallback(() => {
     if (segmentStrokeRef.current) {
@@ -5192,13 +5227,79 @@ export default function MeshEditorPage() {
     }
   }, [geometry, uvAtlasLoading])
 
+  // Load the saved parts while the Auto Retopo panel is open, and again when
+  // the mesh changes: only a segmentation that still fits this exact geometry
+  // counts (its labels are in this geometry's face order).
+  useEffect(() => {
+    if (activeMenu !== 'autoretopo' || !geometry?.index || !(Number.isFinite(numericAssetId) && numericAssetId > 0)) {
+      return undefined
+    }
+    let cancelled = false
+    ;(async () => {
+      let next = { status: 'none' }
+      try {
+        const saved = await loadSegmentationFromAsset(numericAssetId)
+        if (saved?.labels) {
+          if (saved.labels.length !== geometryFaceCount(geometry) || !segmentFingerprintFits(saved.fingerprint, geometry)) {
+            next = { status: 'mismatch' }
+          } else {
+            const labels = saved.labels
+            let count = 0
+            for (let i = 0; i < labels.length; i += 1) if (labels[i] + 1 > count) count = labels[i] + 1
+            const faces = new Int32Array(count)
+            for (let i = 0; i < labels.length; i += 1) faces[labels[i]] += 1
+            const parts = []
+            for (let label = 0; label < count; label += 1) {
+              if (faces[label] > 0) parts.push({ label, faces: faces[label], share: faces[label] / labels.length })
+            }
+            parts.sort((a, b) => b.faces - a.faces)
+            next = {
+              status: 'ready',
+              key: `${saved.fingerprint}|${saved.savedAt}`,
+              labels,
+              count,
+              palette: segmentPaletteFor(labels, count),
+              parts,
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Could not read the saved segmentation for Auto Retopo:', err)
+      }
+      if (cancelled) return
+      // A different segmentation (or none) has different labels: the factors
+      // set for the old one would land on unrelated parts.
+      if (retopoPartsKeyRef.current !== (next.key || null)) {
+        retopoPartsKeyRef.current = next.key || null
+        setRetopoPartWeights({})
+        setRetopoPickedPart(null)
+      }
+      setRetopoParts(next)
+    })()
+    return () => { cancelled = true }
+  }, [activeMenu, geometry, numericAssetId])
+
   const handleRunAutoRetopo = useCallback(() => {
-    runMeshTool(runAutoRetopoService, autoRetopoOptions, {
+    // Per-part detail: only the factors that differ from 1, and only with parts
+    // that fit the geometry being sent.
+    const partWeights = {}
+    const partsFit = retopoParts?.status === 'ready' && geometry && retopoParts.labels.length === geometryFaceCount(geometry)
+    if (partsFit && autoRetopoOptions.smart_density) {
+      for (const [label, factor] of Object.entries(retopoPartWeights)) {
+        if (Number(factor) > 0 && Number(factor) !== 1) partWeights[label] = Number(factor)
+      }
+    }
+    const withParts = Object.keys(partWeights).length > 0
+    runMeshTool(runAutoRetopoService, withParts ? { ...autoRetopoOptions, part_weights: partWeights } : autoRetopoOptions, {
       setRunning: setAutoRetopoRunning,
       setResult: setAutoRetopoResult,
       setProgress: setAutoRetopoProgress,
       label: 'Auto Retopo',
       requiresService: 'meshtools',
+      // the labels in the exported geometry's face order (as Auto UV sends them)
+      getFiles: withParts
+        ? async () => ({ parts: new Blob([Int32Array.from(retopoParts.labels).buffer], { type: 'application/octet-stream' }) })
+        : null,
       buildRows: stats => {
         const m = stats?.tool?.metrics || {}
         const rows = [
@@ -5225,7 +5326,8 @@ export default function MeshEditorPage() {
           const style = smart.engine === 'remesh' ? 'Even triangles' : 'Game low poly'
           rows.push({
             label: 'Smart density',
-            value: `${style}, ${smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'no limbs found'}`,
+            value: `${style}, ${smart.tips > 0 ? `${smart.tips} extremit${smart.tips === 1 ? 'y' : 'ies'} boosted` : 'no limbs found'}`
+              + (smart.parts?.weighted ? `, ${smart.parts.weighted} part${smart.parts.weighted === 1 ? '' : 's'} with custom detail` : ''),
           })
         }
         const quad = stats?.tool?.quad
@@ -5250,7 +5352,7 @@ export default function MeshEditorPage() {
         return rows
       },
     })
-  }, [runMeshTool, autoRetopoOptions])
+  }, [runMeshTool, autoRetopoOptions, retopoParts, retopoPartWeights, geometry])
 
   const handleRunOptimize = useCallback(() => {
     runMeshTool(runOptimizeService, optimizeOptions, {
@@ -9726,6 +9828,29 @@ export default function MeshEditorPage() {
 
   segmentDisplayGeometryRef.current = segmentDisplayGeometry
 
+  // Auto Retopo's "Show parts": the saved parts in their segmentation colours,
+  // on a display geometry of their own (as segmentDisplayGeometry), with the
+  // picked part drawn in the highlight colour.
+  const retopoPartsGeometry = useMemo(() => {
+    if (activeMenu !== 'autoretopo' || !retopoShowParts || retopoParts?.status !== 'ready' || !geometry) return null
+    if (retopoParts.labels.length !== geometryFaceCount(geometry)) return null
+    const display = createSegmentDisplayGeometry(geometry)
+    if (display) writeSegmentColors(display, retopoParts.labels, retopoParts.palette)
+    return display
+  }, [activeMenu, retopoShowParts, retopoParts, geometry])
+
+  useEffect(() => {
+    if (!retopoPartsGeometry || retopoParts?.status !== 'ready') return
+    let highlight = null
+    if (retopoPickedPart != null) {
+      highlight = new Uint8Array(retopoParts.labels.length)
+      for (let i = 0; i < highlight.length; i += 1) highlight[i] = retopoParts.labels[i] === retopoPickedPart ? 1 : 0
+    }
+    writeSegmentColors(retopoPartsGeometry, retopoParts.labels, retopoParts.palette, { highlight, dimOthers: false })
+  }, [retopoPartsGeometry, retopoParts, retopoPickedPart])
+
+  useEffect(() => () => retopoPartsGeometry?.dispose(), [retopoPartsGeometry])
+
   // Recolour on every slider step. Touches the colour array and its upload flag,
   // nothing else.
   useEffect(() => {
@@ -10023,7 +10148,7 @@ export default function MeshEditorPage() {
   // weightPaintGeometry where it used to live: `segmentDisplayGeometry` is
   // defined in this section, so reading it from up there is a temporal dead zone
   // and throws on every render.
-  const viewportDisplayMode = segmentDisplayGeometry
+  const viewportDisplayMode = (segmentDisplayGeometry || retopoPartsGeometry)
     ? 'segments'
     : weightPaintGeometry ? 'weights' : displayMode
 
@@ -12160,6 +12285,19 @@ export default function MeshEditorPage() {
                       onKeepRepairResult: () => setRepairResult(null),
                       onRevertRepairResult: () => handleRevertMeshTool(setRepairResult),
                       onRun: handleRunAutoRetopo,
+                      parts: retopoParts,
+                      partWeights: retopoPartWeights,
+                      onPartWeight: (label, factor) => setRetopoPartWeights(prev => {
+                        const next = { ...prev }
+                        if (factor === 1) delete next[label]
+                        else next[label] = factor
+                        return next
+                      }),
+                      onResetPartWeights: () => setRetopoPartWeights({}),
+                      showParts: retopoShowParts,
+                      onToggleShowParts: setRetopoShowParts,
+                      pickedPart: retopoPickedPart,
+                      onPickPart: setRetopoPickedPart,
                       onKeepResult: () => setAutoRetopoResult(null),
                       onRevertResult: () => handleRevertMeshTool(setAutoRetopoResult),
                       disabled: !geometry
@@ -12495,7 +12633,7 @@ export default function MeshEditorPage() {
                         />
                       ) : (
                         <EditorMesh
-                          geometry={segmentDisplayGeometry || weightPaintGeometry || geometry}
+                          geometry={segmentDisplayGeometry || retopoPartsGeometry || weightPaintGeometry || geometry}
                           selectedFaceIndices={activeMenu === 'modeling' ? selectedFaceIndices : []}
                           selectedVertexIndices={activeMenu === 'modeling' ? selectedVertexIndices : []}
                           showShadows={showShadows}

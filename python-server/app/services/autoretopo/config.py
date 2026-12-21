@@ -35,6 +35,7 @@ class RetopoConfig:
     smart_density: bool = True        # adaptive face sizes from the C++ remesher (autoretopo/adaptive.py):
                                       # more faces on hands, head and other extremities, fewer on flat
                                       # cloth. Falls back to the pymeshlab remesh without the native library.
+    part_weights: dict | None = None  # {part label: detail factor} for the parts passed to run(); smart only
     smart_engine: str = "qem"         # "qem": importance-weighted quadric decimation (remesh.decimate_weighted);
                                       # "remesh": the C++ adaptive/anisotropic remesher (adaptive.py)
     remesh_iters: int = 5             # 10 until 2026-11-24: 5 measured identical in fidelity and

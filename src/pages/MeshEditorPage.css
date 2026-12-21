@@ -3324,3 +3324,62 @@
     --mesh-editor-anim-dock-height: 300px;
   }
 }
+
+/* Auto Retopo > Part detail: one row per saved Smart Segmentation part. */
+.retopo-parts__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.retopo-parts__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+}
+
+.retopo-parts__row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* the same yellow the viewport highlights the picked part in */
+.retopo-parts__row--picked {
+  background: rgba(255, 209, 64, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 209, 64, 0.65);
+}
+
+.retopo-parts__swatch {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+
+.retopo-parts__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.retopo-parts__select {
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-container-high, #2a2d33);
+  color: var(--on-surface, #e6e6e6);
+  border: 1px solid var(--outline-variant, rgba(255, 255, 255, 0.12));
+}
+
+.retopo-parts__select--changed {
+  border-color: var(--primary);
+  color: var(--primary);
+}

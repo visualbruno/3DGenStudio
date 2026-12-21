@@ -1,9 +1,104 @@
 // Auto Retopo mode left panel. Exposes every autoretopo.RetopoConfig field, runs
 // the retopology via the Python mesh-tools service, and offers Keep/Revert on the
 // result. Presentational: option state + handlers come from MeshEditorPage.
+import { useEffect, useRef } from 'react'
 import { RangeField, NumberField, ToggleField, SelectField } from './MeshToolField'
 import MeshToolResult from './MeshToolResult'
 import MeshToolProgress from './MeshToolProgress'
+
+// Detail per Smart Segmentation part: a factor on the part's natural share of
+// the face budget (the total does not change).
+const DETAIL_STEPS = [
+  { value: 0.25, label: '¼× detail' },
+  { value: 0.5, label: '½× detail' },
+  { value: 1, label: 'Normal' },
+  { value: 2, label: '2× detail' },
+  { value: 4, label: '4× detail' },
+]
+
+function partColor(palette, label) {
+  const r = Math.round((palette?.[label * 3] ?? 0.5) * 255)
+  const g = Math.round((palette?.[label * 3 + 1] ?? 0.5) * 255)
+  const b = Math.round((palette?.[label * 3 + 2] ?? 0.5) * 255)
+  return `rgb(${r}, ${g}, ${b})`
+}
+
+function PartDetailSection({
+  parts, partWeights, onPartWeight, onResetPartWeights,
+  showParts, onToggleShowParts, pickedPart, onPickPart, disabled,
+}) {
+  const rowRefs = useRef(new Map())
+  // a part clicked in the viewport scrolls into view here
+  useEffect(() => {
+    if (pickedPart != null) rowRefs.current.get(pickedPart)?.scrollIntoView({ block: 'nearest' })
+  }, [pickedPart])
+
+  if (!parts) {
+    return <span className="mesh-editor-panel__hint">Looking for saved parts…</span>
+  }
+  if (parts.status === 'none') {
+    return (
+      <span className="mesh-editor-panel__hint">
+        Save Smart Segmentation parts with this mesh to give each part more or less of the face budget.
+      </span>
+    )
+  }
+  if (parts.status === 'mismatch') {
+    return (
+      <span className="mesh-editor-panel__hint">
+        The saved parts were made on a different version of this mesh. Analyze and save them again in Smart Segmentation to use them here.
+      </span>
+    )
+  }
+  const changed = Object.keys(partWeights || {}).length
+  return (
+    <>
+      <ToggleField label="Show parts" value={showParts} onChange={onToggleShowParts} disabled={disabled}
+        hint="Colour the mesh by part; click a part in the viewport to find it in the list" />
+      <div className="retopo-parts__list">
+        {parts.parts.map((part, index) => {
+          const factor = partWeights?.[part.label] ?? 1
+          const picked = pickedPart === part.label
+          return (
+            <div
+              key={part.label}
+              ref={el => { if (el) rowRefs.current.set(part.label, el); else rowRefs.current.delete(part.label) }}
+              className={`retopo-parts__row${picked ? ' retopo-parts__row--picked' : ''}`}
+              onClick={() => onPickPart(picked ? null : part.label)}
+              title="Select this part (highlighted in the viewport when Show parts is on)"
+            >
+              <span className="retopo-parts__swatch" style={{ background: partColor(parts.palette, part.label) }} />
+              <span className="retopo-parts__name">
+                Part {index + 1}
+                <span className="mesh-editor-panel__hint"> · {(part.share * 100).toFixed(part.share < 0.01 ? 1 : 0)}%</span>
+              </span>
+              <select
+                className={`retopo-parts__select${factor !== 1 ? ' retopo-parts__select--changed' : ''}`}
+                value={factor}
+                disabled={disabled}
+                onClick={event => event.stopPropagation()}
+                onChange={event => onPartWeight(part.label, Number(event.target.value))}
+              >
+                {DETAIL_STEPS.map(step => <option key={step.value} value={step.value}>{step.label}</option>)}
+              </select>
+            </div>
+          )
+        })}
+      </div>
+      <span className="mesh-editor-panel__hint">
+        {changed
+          ? `${changed} part${changed === 1 ? '' : 's'} adjusted. The total face budget stays the same: what one part gains, the others give.`
+          : 'Each part keeps its natural share of the faces until you change it.'}
+      </span>
+      {changed > 0 && (
+        <button type="button" className="mesh-editor-btn" onClick={onResetPartWeights} disabled={disabled}>
+          <span className="material-symbols-outlined">restart_alt</span>
+          <span>Reset part detail</span>
+        </button>
+      )}
+    </>
+  )
+}
 
 export default function AutoRetopoToolsPanel({
   options,
@@ -23,6 +118,14 @@ export default function AutoRetopoToolsPanel({
   onKeepRepairResult,
   onRevertRepairResult,
   onRun,
+  parts,
+  partWeights,
+  onPartWeight,
+  onResetPartWeights,
+  showParts,
+  onToggleShowParts,
+  pickedPart,
+  onPickPart,
   onKeepResult,
   onRevertResult,
   disabled,
@@ -300,6 +403,17 @@ export default function AutoRetopoToolsPanel({
           value={o.calibrate_passes} onChange={v => setOption('calibrate_passes', v)} disabled={fieldsDisabled || o.smart_density}
           hint="Extra full remesh passes allowed when the first lands more than ~10% under the target face count (only the internal edge length changes). 0 disables" />
       </div>
+
+      {o.smart_density && (
+        <div className="mesh-editor-panel__section">
+          <span className="mesh-editor-panel__section-title">Part detail</span>
+          <PartDetailSection {...{
+            parts, partWeights, onPartWeight, onResetPartWeights,
+            showParts, onToggleShowParts, pickedPart, onPickPart,
+            disabled: fieldsDisabled,
+          }} />
+        </div>
+      )}
 
       <div className="mesh-editor-panel__section">
         <span className="mesh-editor-panel__section-title">Feature preservation</span>

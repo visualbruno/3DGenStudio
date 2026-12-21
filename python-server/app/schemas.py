@@ -165,6 +165,11 @@ class AutoRetopoOptions(BaseModel):
                                 description="Importance-aware face budget: more faces on hands, head and other "
                                             "extremities found by the shape skeleton, the rest spent as smart_engine "
                                             "decides. Off = the previous uniform remesh + decimation.")
+    part_weights: dict[str, float] = Field(
+        default_factory=dict,
+        description="Detail per Smart Segmentation part, used with smart_density when the request carries the parts "
+                    "file: {part label: factor}, 1 = its natural share of the face budget, 2 = about twice, 0.5 = "
+                    "half. Unlisted parts stay at 1; the total face budget does not change.")
     smart_engine: Literal["qem", "remesh"] = Field(
         default="qem",
         description="Smart density style. 'qem' (Game low poly): importance-weighted quadric decimation -- big flat "
