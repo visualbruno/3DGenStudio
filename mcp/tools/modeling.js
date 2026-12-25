@@ -88,7 +88,7 @@ export function registerModelingTools(server, { api, notifyMutation }) {
     title: 'Modeling guide',
     description: 'The modeling vocabulary and conventions. With no topic: units and axes, how parts work, the index of topics with their ops, the workflow and an example - read it first. Then read the topics your model needs before using their ops (each gives every op\'s fields and defaults, plus its recipe).',
     inputSchema: {
-      topic: z.string().optional().describe('none = the overview; or one or more, comma-separated: conventions, profiles, paths, solids, primitives, combine, deform, detail, organic, character, script, look, material, workflow, example (e.g. "organic,character,material")')
+      topic: z.string().optional().describe('none = the overview; or one or more, comma-separated: conventions, profiles, paths, solids, primitives, combine, deform, detail, organic, character, script, check, look, material, workflow, example (e.g. "organic,character,material")')
     },
     annotations: { readOnlyHint: true }
   }, async ({ topic } = {}) => ({ content: [{ type: 'text', text: modelingGuide(topic || '') }] }));

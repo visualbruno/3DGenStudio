@@ -311,6 +311,8 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
             value = { ...value, points: value.points.map(p => applyPoint(m, p)) };
           }
           entry.points = value.points.length;
+        } else if (spec.makes === 'check') {
+          // Passed (a failure throws): nothing to build or show.
         } else if (spec.makes === 'look') {
           entry.settings = value.settings;
         } else if (spec.makes === 'material') {
@@ -355,6 +357,7 @@ export async function compileModel(rawDoc, { inspect = false, show = [] } = {}) 
     for (const raw of ops) {
       const built = values.get(raw.id);
       if (!built?.ok) continue;
+      if (raw.op === 'check') continue; // checks look at shapes, they do not use them up
       if (raw.op === 'piece' && built.taken) {
         const set = taken.get(built.taken.from) || new Set();
         for (const s of built.taken.suffixes) set.add(s);

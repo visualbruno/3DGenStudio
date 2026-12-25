@@ -54,13 +54,13 @@ const TOOL_GROUPS = {
   graph: { register: registerGraphTools, cost: 5274 },
   batch: { register: registerBatchTools, cost: 14213 },
   workflows: { register: registerWorkflowTools, cost: 10172 },
-  actions: { register: registerActionTools, cost: 23354 },
-  mesh: { register: registerMeshToolTools, cost: 51323 },
+  actions: { register: registerActionTools, cost: 23966 },
+  mesh: { register: registerMeshToolTools, cost: 54459 },
   tree: { register: registerTreeTools, cost: 12476 },
   vfx: { register: registerVfxTools, cost: 11746 },
   building: { register: registerBuildingTools, cost: 12508 },
   animation: { register: registerAnimationTools, cost: 49543 },
-  modeling: { register: registerModelingTools, cost: 13795 },
+  modeling: { register: registerModelingTools, cost: 13817 },
   assets: { register: registerAssetTools, cost: 14093 },
   settings: { register: registerSettingsTools, cost: 1808 }
 };

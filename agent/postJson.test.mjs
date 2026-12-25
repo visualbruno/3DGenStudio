@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { postJson } from './postJson.js';
 import { runOpenAI } from './providers/openai.js';
+import { learnedEfforts } from './models.js';
 
 async function serve(t, handler) {
   const server = http.createServer((req, res) => {
@@ -48,6 +49,28 @@ test('a model that refuses reasoning_effort is asked again without it', async (t
   await run(base, { effort: 'high' });
   assert.equal(bodies[0].reasoning_effort, 'high');
   assert.equal(bodies[1].reasoning_effort, undefined);
+});
+
+test('a server that names its efforts gets the nearest one, and is remembered', async (t) => {
+  const bodies = [];
+  const base = await serve(t, (req, res, text) => {
+    const body = JSON.parse(text);
+    bodies.push(body);
+    if (!['off', 'low', 'high', 'xhigh'].includes(body.reasoning_effort)) {
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: `unknown reasoning effort '${body.reasoning_effort}': use off, low, high or xhigh` } }));
+      return;
+    }
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }));
+  });
+  const out = await run(base, { effort: 'medium', model: 'strata-model' });
+  assert.deepEqual(bodies.map(b => b.reasoning_effort), ['medium', 'high']);
+  assert.ok(out.events.some(e => e.type === 'note' && /none, low, high, xhigh: using high instead of medium/.test(e.text)));
+  assert.deepEqual(learnedEfforts(base, 'strata-model').efforts, ['none', 'low', 'high', 'xhigh']);
+  bodies.length = 0;
+  await run(base, { effort: 'none', model: 'other' });
+  assert.deepEqual(bodies.map(b => b.reasoning_effort), ['none', 'off'], 'thinking off is sent the way the server names it');
+  assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: false });
 });
 
 test('HTTP errors and non-JSON answers', async (t) => {

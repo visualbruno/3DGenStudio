@@ -7,6 +7,7 @@
 // models that can see (setting `images`); a text-only local model gets the
 // numbers alone, which the tools are written to make sufficient.
 import { postJson } from '../postJson.js';
+import { nearestEffort, parseEffortList, rememberEfforts } from '../models.js';
 
 function cleanSchema(schema) {
   if (!schema || typeof schema !== 'object') return { type: 'object', properties: {} };
@@ -78,6 +79,7 @@ export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, s
   // Reasoning effort only for models that take it: a model that refuses the
   // field is asked again without it, once per run.
   let reasoningEffort = effort || '';
+  const isOpenAiApi = /api\.openai\.com/i.test(url);
   // Streamed, so that a slow model is never silent for long: servers and
   // gateways in front of one (Strata's, for example) give up on a reply that
   // takes more than 5 minutes to start. A server that refuses to stream is
@@ -97,7 +99,10 @@ export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, s
           tools,
           tool_choice: 'auto',
           ...(stream ? { stream: true, ...(streamUsage ? { stream_options: { include_usage: true } } : {}) } : {}),
-          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+          // Thinking off: llama.cpp-style servers (Strata, LM Studio) also
+          // read the chat template switch, and some read only that.
+          ...(reasoningEffort === 'none' && !isOpenAiApi ? { chat_template_kwargs: { enable_thinking: false } } : {})
         },
         { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal, onEvent: reply.onEvent }
       );
@@ -111,7 +116,19 @@ export async function runOpenAI({ baseUrl, apiKey, model, effort = '', system, s
       if (!reply.finished && !res.done) throw new Error(`${url} ended the reply before it was complete. Check the AI server's log.`);
       body = { choices: [{ message: reply.finish() }], usage: reply.usage, model: reply.model };
     }
-    if (!res.ok && res.status === 400 && reasoningEffort && /reasoning[_ ]effort/i.test(JSON.stringify(body))) {
+    if (!res.ok && res.status === 400 && reasoningEffort && /reasoning[_ ]effort|chat_template/i.test(JSON.stringify(body))) {
+      // A server that names the levels it takes ("use off, low, high or
+      // xhigh"): take the nearest one, and remember them for the picker.
+      const found = parseEffortList(JSON.stringify(body));
+      const nearest = found && nearestEffort(effort, found.efforts);
+      const wire = nearest === 'none' ? found?.offWord : nearest;
+      if (found && wire && wire !== reasoningEffort) {
+        rememberEfforts(baseUrl, model, found);
+        emit({ type: 'note', text: `${model} takes the efforts ${found.efforts.join(', ')}: using ${nearest} instead of ${effort}.` });
+        reasoningEffort = wire;
+        turn -= 1;
+        continue;
+      }
       emit({ type: 'note', text: `${model} does not take an effort level - continuing without it.` });
       reasoningEffort = '';
       turn -= 1;

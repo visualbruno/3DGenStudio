@@ -946,6 +946,63 @@ await test('the GLB carries the model\'s look for the app\'s viewer', async () =
   assert.equal(parseGlb(await writeModelGlb(await build([]))).json.extras.genstudio.look, undefined);
 });
 
+await test('round_edges picks edges: vertical, top, within', async () => {
+  // How much of a small cube probe at a point is inside the result.
+  const probe = async (ops, at) => {
+    const c = await build([...ops, { id: 'p', op: 'box', size: [0.01, 0.01, 0.01], at }, { id: 'hit', op: 'intersect', of: ['r', 'p'] }]);
+    const h = c.ops.find(o => o.id === 'hit');
+    return h.ok ? (h.size[0] * h.size[1] * h.size[2]) / 1e-6 : 0; // 1 = the probe is fully inside
+  };
+  const cube = { id: 'b', op: 'box', size: [1, 1, 1], at: [0, 0.5, 0] };
+  const vertical = [cube, { id: 'r', op: 'round_edges', of: 'b', radius: 0.1, edges: 'vertical', segments: 24 }];
+  const v = await build(vertical);
+  assert.equal(v.failed, 0, JSON.stringify(v.ops));
+  const lost = 1 - part(v, 'r').volume;
+  assert.ok(lost > 0.008 && lost < 0.0095, `four rounded vertical edges remove ~0.0086 m3 (got ${lost})`);
+  assert.ok(near(await probe(vertical, [0, 0.995, 0.495]), 1, 0.05), 'the top front edge stays sharp');
+  assert.ok((await probe(vertical, [0.495, 0.5, 0.495])) < 0.05, 'a vertical corner is rounded away');
+  const top = [cube, { id: 'r', op: 'round_edges', of: 'b', radius: 0.1, edges: 'top' }];
+  assert.ok((await probe(top, [0, 0.995, 0.495])) < 0.05, 'top: the top front edge is rounded');
+  assert.ok(near(await probe(top, [0.495, 0.3, 0.495]), 1, 0.05), 'top: the vertical edges stay sharp below the top');
+  assert.ok(near(await probe(top, [0, 0.005, 0.495]), 1, 0.05), 'top: the bottom edges stay sharp');
+  const corner = [cube, { id: 'w', op: 'sphere', radius: 0.3, at: [0.5, 1, 0.5] }, { id: 'r', op: 'round_edges', of: 'b', radius: 0.1, within: 'w' }];
+  const c = await build(corner);
+  assert.deepEqual(c.parts.map(p => p.id), ['r'], 'the within helper is used up');
+  assert.ok((await probe(corner, [0.495, 0.995, 0.495])) < 0.05, 'within: the corner inside the helper is rounded');
+  assert.ok(near(await probe(corner, [-0.495, 0.995, -0.495]), 1, 0.05), 'within: the opposite corner stays sharp');
+  const none = await build([{ id: 's', op: 'sphere', radius: 0.5, segments: 48 }, { id: 'r', op: 'round_edges', of: 's', radius: 0.05, edges: 'vertical' }]);
+  assert.match(none.ops.find(o => o.id === 'r').error, /no vertical edges sharper than 30/);
+});
+
+await test('check ops re-check the model and use nothing up', async () => {
+  const base = [
+    { id: 'seat', op: 'box', size: [0.4, 0.04, 0.4], at: [0, 0.45, 0] },
+    { id: 'leg', op: 'box', size: [0.04, 0.43, 0.04], at: [0.15, 0.215, 0.15] },
+    { id: 'lamp', op: 'sphere', radius: 0.05, at: [0, 0.6, 0] }
+  ];
+  const ok = await build([...base,
+    { id: 'stands', op: 'check', of: ['leg'], grounded: true, touching: ['seat'] },
+    { id: 'clear', op: 'check', of: ['lamp'], apart_from: ['seat'], clearance: 0.05 },
+    { id: 'size', op: 'check', of: ['seat', 'leg'], height: 0.47, width: 0.4 }
+  ]);
+  assert.equal(ok.failed, 0, JSON.stringify(ok.ops.filter(o => !o.ok)));
+  assert.deepEqual(ok.parts.map(p => p.id).sort(), ['lamp', 'leg', 'seat'], 'checks do not use their shapes up');
+  const bad = await build([...base.map(o => (o.id === 'leg' ? { ...o, at: [0.15, 0.2, 0.15] } : o.id === 'lamp' ? { ...o, at: [0, 0.523, 0] } : o)),
+    { id: 'stands', op: 'check', of: ['leg'], grounded: true, touching: ['seat'], note: 'the seat rests on the legs' },
+    { id: 'clear', op: 'check', of: ['lamp'], apart_from: ['seat'], clearance: 0.05 },
+    { id: 'size', op: 'check', of: ['seat'], width: 0.5 }
+  ]);
+  const err = id => bad.ops.find(o => o.id === id).error;
+  assert.match(err('stands'), /the seat rests on the legs.*sinking.*does not touch "seat" \(gap 15(\.0)? mm\)/);
+  assert.match(err('clear'), /"lamp" is 3(\.0)? mm from "seat", needs 50(\.0)? mm/);
+  assert.match(err('size'), /width is 0\.4000 m, expected 0\.5 m/);
+  assert.equal(summarizeCompile(bad).problems.length, 3, 'failed checks are problems');
+  const overlap = await build([...base, { id: 'c', op: 'check', of: ['lamp'], apart_from: ['seat'] }].map(o => (o.id === 'lamp' ? { ...o, at: [0, 0.47, 0] } : o)));
+  assert.match(overlap.ops.find(o => o.id === 'c').error, /overlaps "seat"/);
+  const empty = await build([...base, { id: 'c', op: 'check', of: ['seat'] }]);
+  assert.match(empty.ops.find(o => o.id === 'c').error, /at least one of/);
+});
+
 // A stand-in for Blender: the worker's result format, for a closed cube, an
 // open quad and a second cube, in glTF axes.
 function fakeGroup(name, material, positions, indices) {

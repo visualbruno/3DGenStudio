@@ -317,6 +317,7 @@ export const FAMILIES = [
   { id: 'organic', title: 'Organic', blurb: 'Creatures, characters, cloth: blend melts shapes into one smooth body like clay; loft skins a stack of cross-sections (torsos, sleeves, robes, boots).' },
   { id: 'character', title: 'Characters', blurb: 'Detail for creatures and characters: sculpt draws brush strokes on a surface (faces, folds, creases); hand, eye and hair build those parts whole from a few settings - never a sphere for a hand.' },
   { id: 'script', title: 'Blender scripts', blurb: 'Blender Python for what the other ops cannot make: smooth subdivided forms, modifiers (array, curve, solidify, screw), curves with depth, long procedural repeats. Each mesh object the script leaves becomes a part (see SCRIPT). Only when the user allowed scripts in Settings.' },
+  { id: 'check', title: 'Checks', blurb: 'Statements the model must keep true while you edit it: parts that must touch, stand on the ground, keep a clearance, or have a size. A failed check is a problem in every report until it holds again. Builds no geometry and uses up nothing.' },
   { id: 'look', title: 'Look', blurb: 'How the model is lit and presented in render_shot, the lit views and the Workspace viewer. Builds no geometry.' },
   { id: 'material', title: 'Materials', blurb: `What each part is made of: textures (colour, roughness, metalness, relief) that tile at a real-world size. A shape takes "material": a preset name, or the id of a material op that changes a preset. Presets: ${MATERIAL_NAMES.join(', ')}. Builds no geometry.` }
 ];
@@ -1064,9 +1065,9 @@ function cachedSolid(k, key, what, make) {
 
 /** The Minkowski opening of round_edges, on a worker thread (roundWorker.js). */
 const ROUND_EDGES_TIMEOUT_MS = 90000;
-function roundOnWorker(arrays, radius, segments, concave) {
+function roundOnWorker(arrays, radius, segments, concave, element = 'ball') {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./roundWorker.js', import.meta.url), { workerData: { positions: arrays.positions, indices: arrays.indices, radius, segments, concave } });
+    const worker = new Worker(new URL('./roundWorker.js', import.meta.url), { workerData: { positions: arrays.positions, indices: arrays.indices, radius, segments, concave, element } });
     let settled = false;
     const settle = (fn, value) => {
       if (settled) return;
@@ -1086,12 +1087,73 @@ function roundOnWorker(arrays, radius, segments, concave) {
 }
 
 const ROUND_EDGES_MAX_TRIANGLES = 6000;
+const EDGE_SELECTORS = ['all', 'vertical', 'horizontal', 'top', 'bottom', 'sharp'];
+const ROUND_EDGES_MAX_SELECTED = 1500;
+
+/**
+ * The feature edges of a solid's mesh that a selector picks: edges whose two
+ * faces meet at more than `angle` degrees (flat faces split into triangles
+ * and the facets of a curved side are not edges), then by direction (Y up):
+ * vertical, horizontal, top (a face beside it looks up), bottom, or every
+ * sharp edge. Returns [[p, q], ...].
+ */
+function selectEdges(arrays, mode, angleDeg) {
+  const { positions: P, indices: I } = arrays;
+  const normal = (t) => {
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+    const n = cross([P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]]);
+    const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    return [n[0] / l, n[1] / l, n[2] / l];
+  };
+  const faces = new Map();
+  const tris = I.length / 3;
+  const normals = new Array(tris);
+  for (let t = 0; t < tris; t += 1) {
+    normals[t] = normal(t);
+    for (let e = 0; e < 3; e += 1) {
+      const u = I[t * 3 + e], v = I[t * 3 + ((e + 1) % 3)];
+      const key = u < v ? `${u},${v}` : `${v},${u}`;
+      const list = faces.get(key);
+      if (list) list.push(t); else faces.set(key, [t]);
+    }
+  }
+  const cosA = Math.cos((angleDeg * Math.PI) / 180);
+  const vertical = Math.cos((20 * Math.PI) / 180);
+  const horizontal = Math.sin((20 * Math.PI) / 180);
+  const out = [];
+  for (const [key, list] of faces) {
+    if (list.length !== 2) continue;
+    const n1 = normals[list[0]], n2 = normals[list[1]];
+    if (dot(n1, n2) > cosA) continue;
+    const [u, v] = key.split(',').map(Number);
+    const p = [P[u * 3], P[u * 3 + 1], P[u * 3 + 2]], q = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1;
+    const dy = Math.abs(q[1] - p[1]) / len;
+    const keep = mode === 'sharp'
+      || (mode === 'vertical' && dy > vertical)
+      || (mode === 'horizontal' && dy < horizontal)
+      || (mode === 'top' && Math.max(n1[1], n2[1]) > 0.9)
+      || (mode === 'bottom' && Math.min(n1[1], n2[1]) < -0.9);
+    if (keep) out.push([p, q]);
+  }
+  return out;
+}
+
+/** The region a selective rounding may change: a capsule of `reach` around every chosen edge. */
+function edgeMask(k, segments, reach) {
+  const ball = k.Manifold.sphere(reach, 8);
+  return unionSolids(k, segments.map(([p, q]) => k.Manifold.hull([ball.translate(p), ball.translate(q)])));
+}
+
 op('round_edges', {
   family: 'deform', makes: 'shape', place: true,
-  summary: 'round the outer edges of ANY solid (cuts, booleans, extrusions) by radius: it is shrunk by the radius and grown back with a ball. Anything thinner than 2 x radius disappears. concave also fills inner corners. For simple shapes prefer the bevel field (box, cylinder, extrude): instant',
+  summary: 'round the edges of ANY solid (cuts, booleans, extrusions) by radius: it is shrunk by the radius and grown back with a ball. Anything thinner than 2 x radius disappears. edges picks which edges (vertical, top rim...) and within limits it to a helper shape; concave also fills inner corners. For simple shapes prefer the bevel field (box, cylinder, extrude): instant',
   fields: {
     of: req('ref', 'shape id', { kinds: ['shape'] }),
     radius: req('number', 'rounding radius in metres (small: 0.002-0.02)'),
+    edges: oneOf(EDGE_SELECTORS, 'all', 'which edges: all = every outer edge; vertical = edges running up (a box\'s corners), horizontal, top = the rims of faces looking up (a tabletop, a lid, hole rims on top), bottom, sharp = every edge sharper than angle'),
+    angle: opt('number', 30, 'with edges: only edges whose faces meet at more than this many degrees (curved sides are not edges)'),
+    within: opt('ref', null, 'only round inside this helper shape (one corner, the front of a part)', { kinds: ['shape'] }),
     concave: opt('bool', false, 'also round the inner corners (fillets), twice as slow'),
     segments: opt('int', 12, 'segments of the rounding ball'),
     ...PLACE_FIELDS, ...LOOK_FIELDS
@@ -1109,16 +1171,56 @@ op('round_edges', {
       }
       const arrays = solidArrays(solid);
       const before = solid.volume();
-      const key = `round|${fingerprint(arrays)}|${a.radius}|${a.concave}|${seg}`;
-      let hit = recall(key);
-      if (!hit) {
-        const t0 = Date.now();
-        hit = await roundOnWorker(arrays, a.radius, seg, a.concave);
-        if (!hit.indices.length) throw new Error(`everything in "${ctx.refName('of')}" is thinner than 2 x radius (${2 * a.radius}): use a smaller radius`);
-        remember(key, hit);
-        ctx.note({ ms_rounding: Date.now() - t0 });
+      // The chosen edges first: nothing to round is said before a slow rounding.
+      let picked = null;
+      if (a.edges !== 'all') {
+        picked = selectEdges(arrays, a.edges, a.angle);
+        if (!picked.length) throw new Error(`"${ctx.refName('of')}" has no ${a.edges} edges sharper than ${a.angle} degrees: lower angle, or pick other edges`);
+        if (picked.length > ROUND_EDGES_MAX_SELECTED) throw new Error(`edges "${a.edges}" picks ${picked.length} edges (at most ${ROUND_EDGES_MAX_SELECTED}): raise angle, use within, or fewer segments on the input`);
+        ctx.note({ edges_rounded: picked.length });
       }
-      const out = solidFromTriangles(k, hit.positions, hit.indices, 'the rounded shape');
+      // Flat discs round only the edges at right angles to them, so the
+      // direction selectors never touch the other edges: vertical = a
+      // horizontal disc (exact); horizontal, top, bottom = two upright discs
+      // (edges along X, edges along Z). all and sharp round with a ball.
+      const elements = a.edges === 'vertical' ? ['disc_y']
+        : ['horizontal', 'top', 'bottom'].includes(a.edges) ? ['disc_x', 'disc_z'] : ['ball'];
+      const rounded = [];
+      for (const element of elements) {
+        const key = `round|${fingerprint(arrays)}|${a.radius}|${a.concave}|${seg}|${element}`;
+        let hit = recall(key);
+        if (!hit) {
+          const t0 = Date.now();
+          hit = await roundOnWorker(arrays, a.radius, seg, a.concave, element);
+          if (!hit.indices.length) throw new Error(`everything in "${ctx.refName('of')}" is thinner than 2 x radius (${2 * a.radius}): use a smaller radius`);
+          remember(key, hit);
+          ctx.note({ ms_rounding: Date.now() - t0 });
+        }
+        rounded.push(solidFromTriangles(k, hit.positions, hit.indices, 'the rounded shape'));
+      }
+      // top / bottom / sharp keep the rounding near the chosen edges only;
+      // within keeps it inside the helper shape.
+      let mask = picked && ['top', 'bottom', 'sharp'].includes(a.edges) ? edgeMask(k, picked, a.radius * 2) : null;
+      if (a.within) {
+        const region = unionSolids(k, solidsOf(a.within));
+        if (!region) throw new Error('within: the shape has no solid');
+        mask = mask ? mask.intersect(region) : region;
+      }
+      let out;
+      if (rounded.length === 1 && !mask) {
+        out = rounded[0];
+      } else {
+        // The solid, minus what any rounding removes (inside the mask), plus
+        // what any fills with concave.
+        let removed = unionSolids(k, rounded.map(r => solid.subtract(r)));
+        let added = a.concave ? unionSolids(k, rounded.map(r => r.subtract(solid))) : null;
+        if (mask) {
+          removed = removed && removed.intersect(mask);
+          added = added && added.intersect(mask);
+        }
+        out = removed ? solid.subtract(removed) : solid;
+        if (added) out = out.add(added);
+      }
       if (out.volume() < before * 0.8) ctx.warn(`lost ${Math.round((1 - out.volume() / before) * 100)}% of its volume: parts thinner than 2 x radius (${2 * a.radius} m) were removed or thinned - use a smaller radius`);
       solids.push(out);
     }
@@ -2004,6 +2106,88 @@ op('piece', {
     const surfaces = found.flatMap(pc => pc.surfaces || []);
     if (a.material || a.color) return shapeOf(solids, surfaces);
     return shapeOf(solids, surfaces, null, found);
+  }
+});
+
+// -- checks --
+const extentOf = (solids) => {
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const s of solids) {
+    const b = s.boundingBox();
+    min = min.map((v, i) => Math.min(v, b.min[i]));
+    max = max.map((v, i) => Math.max(v, b.max[i]));
+  }
+  return { min, max };
+};
+const mm = v => `${Math.round(v * 10000) / 10} mm`;
+
+op('check', {
+  family: 'check', makes: 'check',
+  summary: 'state what must stay true about some shapes; every model_ops report re-checks it and lists a failure as a problem (with the measured value), so a later edit cannot quietly break it. Give at least one of grounded, touching, apart_from, width / height / depth',
+  fields: {
+    of: req('refs', 'the shapes the check is about', { kinds: ['shape'] }),
+    grounded: opt('bool', null, 'true: their lowest point is on the ground (y = 0)'),
+    touching: opt('refs', null, 'each shape of `of` touches (or overlaps) each of these: a wheel and its axle, a leg and the seat', { kinds: ['shape'] }),
+    apart_from: opt('refs', null, 'each shape of `of` stays clear of each of these by at least clearance: a door and its frame, a moving part', { kinds: ['shape'] }),
+    clearance: opt('number', 0, 'with apart_from: the smallest allowed gap in metres (0 = only no overlap)'),
+    width: opt('number', null, 'expected size along X of the shapes together, metres'),
+    height: opt('number', null, 'expected size along Y'),
+    depth: opt('number', null, 'expected size along Z'),
+    tolerance: opt('number', null, 'allowed error for sizes and the ground, metres (default 2% of the size, at least 2 mm); touching allows a 1 mm gap'),
+    note: opt('string', null, 'what the check protects, repeated when it fails ("the seat rests on the legs")')
+  },
+  build(a, k, ctx) {
+    const named = a.of.map((shape, i) => ({ name: ctx.refName('of', i), solids: solidsOf(shape) }));
+    const others = (field) => (a[field] || []).map((shape, i) => ({ name: ctx.refName(field, i), solids: solidsOf(shape) }));
+    const touching = others('touching');
+    const apart = others('apart_from');
+    const hasSize = [a.width, a.height, a.depth].some(v => v !== null && v !== undefined);
+    if (!a.grounded && !touching.length && !apart.length && !hasSize) throw new Error('give at least one of grounded, touching, apart_from, width, height, depth');
+    for (const n of [...named, ...touching, ...apart]) {
+      if (!n.solids.length) throw new Error(`"${n.name}" has no closed solid to check (open surfaces cannot be measured)`);
+    }
+    const failures = [];
+    const all = named.flatMap(n => n.solids);
+    const box = extentOf(all);
+    const sizeTol = expected => (a.tolerance ?? Math.max(0.002, Math.abs(expected) * 0.02));
+    if (a.grounded) {
+      const tol = a.tolerance ?? 0.002;
+      if (Math.abs(box.min[1]) > tol) failures.push(`not on the ground: the lowest point is at y = ${box.min[1].toFixed(4)} (${box.min[1] > 0 ? 'floating' : 'sinking'})`);
+    }
+    for (const [axis, field] of [[0, 'width'], [1, 'height'], [2, 'depth']]) {
+      const expected = a[field];
+      if (expected === null || expected === undefined) continue;
+      const got = box.max[axis] - box.min[axis];
+      if (Math.abs(got - expected) > sizeTol(expected)) failures.push(`${field} is ${got.toFixed(4)} m, expected ${expected} m`);
+    }
+    const gapBetween = (s1, s2, search) => {
+      let gap = search;
+      for (const x of s1) for (const y of s2) gap = Math.min(gap, x.minGap(y, search));
+      return gap;
+    };
+    const overlap = (s1, s2) => {
+      const u1 = unionSolids(k, s1), u2 = unionSolids(k, s2);
+      return u1.intersect(u2).volume();
+    };
+    for (const n of named) {
+      for (const t of touching) {
+        const gap = gapBetween(n.solids, t.solids, 0.05);
+        if (gap > 0.001) failures.push(`"${n.name}" does not touch "${t.name}" (gap ${gap >= 0.05 ? 'over 50 mm' : mm(gap)})`);
+      }
+      for (const t of apart) {
+        const inter = overlap(n.solids, t.solids);
+        if (inter > 1e-9) {
+          failures.push(`"${n.name}" overlaps "${t.name}" (${(inter * 1e6).toFixed(1)} cm3 in common)`);
+          continue;
+        }
+        if (a.clearance > 0) {
+          const gap = gapBetween(n.solids, t.solids, a.clearance * 2);
+          if (gap < a.clearance) failures.push(`"${n.name}" is ${mm(gap)} from "${t.name}", needs ${mm(a.clearance)}`);
+        }
+      }
+    }
+    if (failures.length) throw new Error(`check failed${a.note ? ` (${a.note})` : ''}: ${failures.join('; ')}`);
+    return { kind: 'check' };
   }
 });
 

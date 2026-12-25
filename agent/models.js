@@ -10,7 +10,11 @@
 //                low..max (`--effort`, checked against `claude --help` 2.1.x)
 //   openai       GET /v1/models, chat models only; reasoning effort is offered
 //                but a model may refuse it (the provider then retries without)
-//   compatible   GET <server>/models (LM Studio, Ollama...), no effort
+//   compatible   GET <server>/models (LM Studio, Ollama, Strata...); effort
+//                none (thinking off) / low / medium / high as reasoning_effort,
+//                which llama.cpp-style servers read (Strata, LM Studio for
+//                reasoning models); a server that refuses it is asked again
+//                without it
 //   codex        free text only (no Codex install to list from), effort sent as
 //                model_reasoning_effort
 // Lists are cached for 10 minutes per provider and key, and a failed lookup
@@ -19,6 +23,71 @@ import Anthropic from '@anthropic-ai/sdk';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OPENAI_EFFORTS = ['minimal', 'low', 'medium', 'high'];
+const LOCAL_EFFORTS = ['none', 'low', 'medium', 'high'];
+
+// Every level a server may name, in order (none = thinking off; a server that
+// says "off" means the same).
+const LADDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const learned = new Map(); // `${base}|${model}` -> { efforts, offWord }
+const learnedKey = (base, model) => `${String(base || '').replace(/\/+$/, '')}|${model}`;
+
+/**
+ * The levels a server lists when it refuses one, e.g. Strata's "unknown
+ * reasoning effort 'x': use off, low, high or xhigh". null when the message
+ * names none.
+ */
+export function parseEffortList(message) {
+  const m = /\buse\s+((?:[a-z_-]+\s*(?:,|\bor\b|\band\b)?\s*){2,})/i.exec(String(message || ''));
+  if (!m) return null;
+  const words = m[1].split(/,|\bor\b|\band\b/i).map(w => w.trim().toLowerCase()).filter(Boolean);
+  const efforts = [...new Set(words.map(w => (w === 'off' ? 'none' : w === 'x-high' || w === 'extra_high' ? 'xhigh' : w)).filter(w => LADDER.includes(w)))];
+  if (efforts.length < 2) return null;
+  efforts.sort((a, b) => LADDER.indexOf(a) - LADDER.indexOf(b));
+  return { efforts, offWord: words.includes('off') ? 'off' : 'none' };
+}
+
+export function rememberEfforts(base, model, found) {
+  if (found?.efforts?.length) learned.set(learnedKey(base, model), found);
+}
+
+export function learnedEfforts(base, model) {
+  return learned.get(learnedKey(base, model)) || null;
+}
+
+/** The level of `list` closest to `wanted` (a tie goes to the higher one). */
+export function nearestEffort(wanted, list) {
+  const at = LADDER.indexOf(wanted);
+  if (!list?.length) return '';
+  if (at < 0) return list[0];
+  let best = list[0];
+  for (const e of list) {
+    const d = Math.abs(LADDER.indexOf(e) - at), bd = Math.abs(LADDER.indexOf(best) - at);
+    if (d < bd || (d === bd && LADDER.indexOf(e) > LADDER.indexOf(best))) best = e;
+  }
+  return best;
+}
+
+/**
+ * Ask a Strata server which levels its loaded model takes: an unknown level is
+ * refused at once, before any generation, with the list. Only the LOADED
+ * model is asked - a request for another one would make Strata load it.
+ */
+async function probeEfforts(base, apiKey, model) {
+  try {
+    const res = await fetch(`${String(base).replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: '.' }], max_tokens: 1, reasoning_effort: '__levels__' }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (res.ok) return null; // the server ignores the field: nothing to learn
+    const found = parseEffortList(await res.text());
+    if (found) rememberEfforts(base, model, found);
+    return found;
+  } catch {
+    return null;
+  }
+}
 
 // Current Claude models (newest first). Every one takes adaptive thinking and
 // effort low..max. Update this list when Anthropic releases a model (the
@@ -82,11 +151,12 @@ async function openAiStyleModels(baseUrl, apiKey, { filterChat }) {
     const res = await fetch(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.json();
-    const ids = (Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [])
-      .map(m => String(m?.id || m?.name || m?.model || ''))
-      .filter(Boolean)
-      .filter(id => !filterChat || !NOT_CHAT.test(id));
-    return { ids: [...new Set(ids)].sort((a, b) => a.localeCompare(b)) };
+    const entries = (Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [])
+      .map(m => ({ id: String(m?.id || m?.name || m?.model || ''), ownedBy: String(m?.owned_by || ''), loaded: m?.status?.value === 'loaded' }))
+      .filter(m => m.id)
+      .filter(m => !filterChat || !NOT_CHAT.test(m.id));
+    const ids = [...new Set(entries.map(m => m.id))].sort((a, b) => a.localeCompare(b));
+    return { ids, entries };
   } catch (err) {
     return { ids: [], error: `Could not list the models at ${url} (${err?.message || err}): type the model name.` };
   }
@@ -121,9 +191,20 @@ export async function listModels(settings, provider) {
   }
   if (provider === 'compatible') {
     const base = agent.compatible?.baseUrl || '';
-    if (!base) return { provider, models: [], efforts: [], custom: true, ...defaults, error: 'Set the server URL in Settings.' };
-    const out = await cached(`compatible:${base}:${keyTag(agent.compatible?.apiKey || '')}`, () => openAiStyleModels(base, agent.compatible?.apiKey || '', { filterChat: false }));
-    return { provider, models: out.ids.map(id => ({ id, label: id, efforts: [] })), efforts: [], custom: true, ...defaults, ...(out.error ? { error: out.error } : {}) };
+    if (!base) return { provider, models: [], efforts: LOCAL_EFFORTS, custom: true, ...defaults, error: 'Set the server URL in Settings.' };
+    const apiKey = agent.compatible?.apiKey || '';
+    const out = await cached(`compatible:${base}:${keyTag(apiKey)}`, () => openAiStyleModels(base, apiKey, { filterChat: false }));
+    // A model's own levels when known: learned from a refusal, or asked from
+    // Strata for its loaded model.
+    const models = [];
+    for (const id of out.ids) {
+      const entry = (out.entries || []).find(m => m.id === id);
+      let found = learnedEfforts(base, id);
+      if (!found && entry?.ownedBy === 'strata' && entry.loaded) found = await probeEfforts(base, apiKey, id);
+      models.push({ id, label: id, efforts: found?.efforts || LOCAL_EFFORTS });
+    }
+    const chosen = models.find(m => m.id === defaults.defaultModel) || (models.length === 1 ? models[0] : null);
+    return { provider, models, efforts: chosen?.efforts || LOCAL_EFFORTS, custom: true, ...defaults, ...(out.error ? { error: out.error } : {}) };
   }
   return { provider, models: [], efforts: [], custom: false, ...defaults, error: `Unknown provider "${provider}".` };
 }
@@ -135,5 +216,5 @@ export function cleanModel(value) {
 }
 
 export function cleanEffort(value) {
-  return typeof value === 'string' && [...EFFORTS, 'minimal'].includes(value) ? value : '';
+  return typeof value === 'string' && [...EFFORTS, 'minimal', 'none'].includes(value) ? value : '';
 }

@@ -5,6 +5,7 @@ import { BILLING_LABEL } from '../../utils/workspaceAnimate'
 import { formatUsage } from '../../hooks/useAgentChat'
 
 const EFFORT_LABELS = {
+  none: 'Off (no thinking)',
   minimal: 'Minimal',
   low: 'Low (fastest)',
   medium: 'Medium',

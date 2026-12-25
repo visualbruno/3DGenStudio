@@ -1829,7 +1829,7 @@
 				{ "Node": "3",  "Input": "texture_steps",  "Name": "Steps",   "Type": "Number" },
 				{ "Node": "3",  "Input": "texture_guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" },
 				{ "Node": "3",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
-				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
+				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1"] }
 			],
 			"Outputs": [
 				{ "Node": "11", "Name": "Output Mesh", "Type": "Mesh" }
@@ -1848,7 +1848,7 @@
 				{ "Node": "12",  "Input": "texture_steps",  "Name": "Steps",   "Type": "Number" },
 				{ "Node": "12",  "Input": "texture_guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" },
 				{ "Node": "12",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
-				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
+				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1"] }
 			],
 			"Outputs": [
 				{ "Node": "11", "Name": "Output Mesh", "Type": "Mesh" }
