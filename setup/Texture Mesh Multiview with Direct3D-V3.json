@@ -1,0 +1,101 @@
+{
+  "1": {
+    "inputs": {
+      "model": "Direct3D-V3-1.1-INT8",
+      "precision": "auto",
+      "offload": "model",
+      "image_encoder": "auto"
+    },
+    "class_type": "Direct3DV3ModelLoader",
+    "_meta": {
+      "title": "Load Direct3D-V3 Model",
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "e83a652b2301052b7113f83fd037c57f883fed78"
+    }
+  },
+  "2": {
+    "inputs": {
+      "mesh_file": "none",
+      "path": ""
+    },
+    "class_type": "Direct3DV3LoadMesh",
+    "_meta": {
+      "title": "Load Mesh",
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "e83a652b2301052b7113f83fd037c57f883fed78"
+    }
+  },
+  "11": {
+    "inputs": {
+      "filename_prefix": "3d/Direct3D-V3",
+      "image": "",
+      "mesh": [
+        "12",
+        0
+      ]
+    },
+    "class_type": "SaveGLB",
+    "_meta": {
+      "title": "Save 3D Model",
+      "cnr_id": "comfy-core",
+      "ver": "0.50.0"
+    }
+  },
+  "12": {
+    "inputs": {
+      "seed": 12345,
+      "texture_size": 2048,
+      "texture_steps": 8,
+      "texture_guidance_scale": 2,
+      "view_sharpness": 2,
+      "direct3d_model": [
+        "1",
+        0
+      ],
+      "image": [
+        "13",
+        0
+      ],
+      "mesh": [
+        "2",
+        0
+      ],
+      "back_image": [
+        "13",
+        1
+      ],
+      "left_image": [
+        "13",
+        2
+      ],
+      "right_image": [
+        "13",
+        3
+      ]
+    },
+    "class_type": "Direct3DV3TextureMeshMultiview",
+    "_meta": {
+      "title": "Direct3D-V3 Texture Mesh (Multiview)",
+      "cnr_id": "comfyui-direct3d-v3",
+      "ver": "e83a652b2301052b7113f83fd037c57f883fed78"
+    }
+  },
+  "13": {
+    "inputs": {
+      "front": "",
+      "preprocess": false,
+      "padding": 0,
+      "remove_background": false,
+      "max_size": 2048,
+      "back": "",
+      "left": "",
+      "right": ""
+    },
+    "class_type": "Trellis2SelectImagesForMultiView",
+    "_meta": {
+      "title": "Trellis2 - Select Images For MultiView",
+      "cnr_id": "trellis2",
+      "ver": "2513dabfd939652484cdbcd27743f9a859364a06"
+    }
+  }
+}

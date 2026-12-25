@@ -1818,6 +1818,41 @@
 			"Outputs": [
 				{ "Node": "23", "Name": "Save Mesh", "Type": "Mesh" }
 			]
+		},
+		{
+			"Name": "Texture Mesh with Direct3D-V3",
+			"File": "setup/Texture Mesh with Direct3D-V3.json",
+			"Inputs": [
+				{ "Node": "5", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "2", "Input": "mesh_file",  "Name": "Source Mesh", "Type": "Mesh" },
+				{ "Node": "3",  "Input": "texture_size",  "Name": "Texture Size",   "Type": "Number" },
+				{ "Node": "3",  "Input": "texture_steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "3",  "Input": "texture_guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" },
+				{ "Node": "3",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
+			],
+			"Outputs": [
+				{ "Node": "11", "Name": "Output Mesh", "Type": "Mesh" }
+			]
+		},
+		{
+			"Name": "Texture Mesh Multiview with Direct3D-V3",
+			"File": "setup/Texture Mesh Multiview with Direct3D-V3.json",
+			"Inputs": [
+				{ "Node": "13", "Input": "front",  "Name": "Front Image", "Type": "Image" },
+				{ "Node": "13", "Input": "back",  "Name": "Back Image", "Type": "Image" },
+				{ "Node": "13", "Input": "left",  "Name": "Left Image", "Type": "Image" },
+				{ "Node": "13", "Input": "right",  "Name": "Right Image", "Type": "Image" },
+				{ "Node": "2", "Input": "mesh_file",  "Name": "Source Mesh", "Type": "Mesh" },
+				{ "Node": "12",  "Input": "texture_size",  "Name": "Texture Size",   "Type": "Number" },
+				{ "Node": "12",  "Input": "texture_steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "12",  "Input": "texture_guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" },
+				{ "Node": "12",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "1",  "Input": "model",  "Name": "Model",   "Type": "String", "Enums":["Direct3D-V3-1.1-INT8","Direct3D-V3-1.1","Direct3D-V3-INT8","Direct3D-V3"] }
+			],
+			"Outputs": [
+				{ "Node": "11", "Name": "Output Mesh", "Type": "Mesh" }
+			]
 		}		
 	]
 }
