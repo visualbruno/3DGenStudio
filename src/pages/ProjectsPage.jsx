@@ -31,6 +31,15 @@ const PRESETS = [
 
 const CHANGE_LOG_ENTRIES = [
   {
+    version: 'v4.4.1',
+    date: '2026-12-27',
+    items: [
+			'Speed up Auto UV and Auto Retopo',
+			'Workspace: Updated Claude models',
+			'Workspace: Can select effort for local AI'
+    ]
+  },
+  {
     version: 'v4.4.0',
     date: '2026-12-20',
     items: [

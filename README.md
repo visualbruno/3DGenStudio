@@ -19,6 +19,7 @@
 
 | Date | Description |
 | --- | --- |
+| **2026‑12‑27** | Speed up Auto UV and Auto Retopo<br>Workspace: Updated Claude models<br>Workspace: Can select effort for local AI |
 | **2026‑12‑20** | Workspace: New Modeling with AI<br>Workspace: Can select AI model/effort | New CLI<br>ComfyUI: Can select startup parameters<br>ComfyUI: Button to clear memory<br>Fixed Linux installation |
 | **2026‑12‑13** | AutoRetopo: Integrated Autoremesher (Quad)<br>SetupWizard: Ideogram 4.6 Dev, MOSS Image Edit, HairDeck<br>Tencent Cloud: Added Hunyun 3.6 and removed old versions<br>Optimize: Added latest meshoptimizer version with tangents<br>'ComfyUI: Direct3D-V3 v1.1' |
 | **2026‑12‑06** | AutoUV: Improved<br>SetupWizard: Direct3D-V3 Refiner<br>SetupWizard: AlphaAnything with Flux2Klein9B<br>SetupWizard: Background Remover with BEN3 |
