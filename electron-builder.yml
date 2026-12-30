@@ -44,6 +44,7 @@ asar: false
 # deps are always included by electron-builder automatically.
 files:
   - server.js
+  - customImageGeneration.js
   - storage.js
   - wikiStorage.js
   # Read-only log reader mounted by server.js (/api/logs) — the Logs panel is
