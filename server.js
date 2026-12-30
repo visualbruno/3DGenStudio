@@ -1,3 +1,4 @@
+import { generateCustomImage } from './customImageGeneration.js';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -11776,7 +11777,23 @@ app.post('/api/images/generate', async (req, res) => {
     let responseId;
     let outputFormat;
 
-    if (selectedApi.startsWith('openai')) {
+    let customBytes;
+    if (selectedApi.startsWith('custom_')) {
+      const customApi = getCustomApiConfig(settings, selectedApi, 'image-generation');
+      const body = parseJsonTemplate(customApi.body, 'Custom API body template', {});
+      const image = await generateCustomImage({
+        url: customApi.url,
+        headers: parseJsonTemplate(customApi.headers, 'Custom API headers', {}),
+        body,
+        prompt
+      });
+      customBytes = image.bytes;
+      inlineData = { mimeType: image.mimeType };
+      providerName = customApi.name;
+      responseBody = image.metadata;
+      modelVersion = responseBody.model || body?.model || null;
+      responseId = responseBody.created != null ? String(responseBody.created) : null;
+    } else if (selectedApi.startsWith('openai')) {
       if (!openAiSettings?.apiKey) {
         return res.status(400).json({ error: 'OpenAI API key is not configured in settings' });
       }
@@ -11891,11 +11908,14 @@ app.post('/api/images/generate', async (req, res) => {
     }
 
     const extension = getExtensionFromMimeType(inlineData.mimeType);
-    const imageBuffer = Buffer.from(inlineData.data, 'base64');
+    const imageBuffer = customBytes ?? Buffer.from(inlineData.data, 'base64');
     const dimensions = getImageDimensionsFromBuffer(imageBuffer, {
       filename: `generated.${extension}`,
       mimeType: inlineData.mimeType
     });
+    if (customBytes && (!dimensions.width || !dimensions.height)) {
+      throw new Error('Custom API returned unreadable image dimensions');
+    }
     const newAsset = await saveRootAsset({
       projectId: Number(projectId),
       type: 'image',
