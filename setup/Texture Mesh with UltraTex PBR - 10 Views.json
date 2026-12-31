@@ -24,7 +24,7 @@
     "_meta": {
       "title": "UltraTex Prep (mesh + reference)",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "5": {
@@ -36,7 +36,7 @@
     "_meta": {
       "title": "Load Diffusion Model",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "6": {
@@ -47,7 +47,7 @@
     "_meta": {
       "title": "Load VAE",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "7": {
@@ -63,7 +63,7 @@
     "_meta": {
       "title": "UltraTex Load LoRA",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "8": {
@@ -78,7 +78,7 @@
     "_meta": {
       "title": "UltraTex Foreground VAE Decoder",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "19": {
@@ -89,7 +89,7 @@
     "_meta": {
       "title": "Load Image",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "22": {
@@ -101,7 +101,7 @@
     "_meta": {
       "title": "UltraText Load Mesh",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "25": {
@@ -153,7 +153,7 @@
     "_meta": {
       "title": "UltraTex Sampler",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "26": {
@@ -170,7 +170,7 @@
     "_meta": {
       "title": "UltraTex Rotate Rig (second pass)",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "27": {
@@ -230,7 +230,7 @@
     "_meta": {
       "title": "UltraTex Sampler",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "31": {
@@ -259,7 +259,7 @@
     "_meta": {
       "title": "UltraTex Render Views (second pass)",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "32": {
@@ -283,7 +283,7 @@
         0
       ],
       "albedo_views": [
-        "59",
+        "62",
         0
       ],
       "metallic_roughness_views": [
@@ -295,7 +295,7 @@
         0
       ],
       "albedo_views_2": [
-        "57",
+        "63",
         0
       ],
       "metallic_roughness_views_2": [
@@ -307,7 +307,7 @@
     "_meta": {
       "title": "UltraTex Bake Texture",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "36": {
@@ -322,7 +322,7 @@
     "_meta": {
       "title": "UltraTex Text Encode",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "38": {
@@ -333,7 +333,7 @@
     "_meta": {
       "title": "Resolution",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "39": {
@@ -344,7 +344,7 @@
     "_meta": {
       "title": "Texture Size",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "40": {
@@ -355,7 +355,7 @@
     "_meta": {
       "title": "Seed",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "41": {
@@ -366,7 +366,7 @@
     "_meta": {
       "title": "Steps",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "42": {
@@ -379,7 +379,7 @@
     "_meta": {
       "title": "Load CLIP",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "43": {
@@ -390,7 +390,7 @@
     "_meta": {
       "title": "Load Upscale Model",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "44": {
@@ -408,7 +408,7 @@
     "_meta": {
       "title": "Upscale Image (using Model)",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "45": {
@@ -432,7 +432,7 @@
     "_meta": {
       "title": "Remove Background (RMBG)",
       "cnr_id": "comfyui-rmbg",
-      "ver": "a66a5e641a54988d80ed6aad18946081c85f309e"
+      "ver": "dfab7036c4e295ab37d67d39b76e2bf06205cea7"
     }
   },
   "46": {
@@ -446,7 +446,7 @@
     "_meta": {
       "title": "Invert Mask",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "47": {
@@ -468,7 +468,7 @@
     "_meta": {
       "title": "If/Else Switch",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "48": {
@@ -490,7 +490,7 @@
     "_meta": {
       "title": "If/Else Switch",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "49": {
@@ -501,7 +501,7 @@
     "_meta": {
       "title": "Upscale Image",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "50": {
@@ -517,7 +517,7 @@
     "_meta": {
       "title": "UltraTex Load LoRA",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "51": {
@@ -566,7 +566,7 @@
     "_meta": {
       "title": "UltraTex Sampler",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "52": {
@@ -592,7 +592,7 @@
     "_meta": {
       "title": "UltraTex Render Views (second pass)",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "56": {
@@ -649,7 +649,7 @@
     "_meta": {
       "title": "UltraTex Sampler",
       "cnr_id": "ultratex",
-      "ver": "1f2392308e7d08374cb1c3844afe7e3ee2fadbe0"
+      "ver": "66108f9f897b7c828751c56e1902a074dee8f6b8"
     }
   },
   "57": {
@@ -667,7 +667,7 @@
     "_meta": {
       "title": "Upscale Image (using Model)",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "58": {
@@ -678,7 +678,7 @@
     "_meta": {
       "title": "Load Upscale Model",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "59": {
@@ -696,7 +696,7 @@
     "_meta": {
       "title": "Upscale Image (using Model)",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
     }
   },
   "60": {
@@ -707,7 +707,62 @@
     "_meta": {
       "title": "TopK",
       "cnr_id": "comfy-core",
-      "ver": "0.43.0"
+      "ver": "0.50.0"
+    }
+  },
+  "61": {
+    "inputs": {
+      "value": true
+    },
+    "class_type": "PrimitiveBoolean",
+    "_meta": {
+      "title": "Upscale Views",
+      "cnr_id": "comfy-core",
+      "ver": "0.50.0"
+    }
+  },
+  "62": {
+    "inputs": {
+      "switch": [
+        "61",
+        0
+      ],
+      "on_false": [
+        "25",
+        0
+      ],
+      "on_true": [
+        "59",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "If/Else Switch",
+      "cnr_id": "comfy-core",
+      "ver": "0.50.0"
+    }
+  },
+  "63": {
+    "inputs": {
+      "switch": [
+        "61",
+        0
+      ],
+      "on_false": [
+        "27",
+        0
+      ],
+      "on_true": [
+        "57",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "If/Else Switch",
+      "cnr_id": "comfy-core",
+      "ver": "0.50.0"
     }
   }
 }

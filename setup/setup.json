@@ -968,7 +968,8 @@
 						{ "Node": "41",  "Input": "value", "Name": "Steps",  "Type": "Number" },
 						{ "Node": "25",  "Input": "guidance", "Name": "Guidance",  "Type": "Number" },
 						{ "Node": "25",  "Input": "sparse_topk", "Name": "TopK",  "Type": "Number" },
-						{ "Node": "43",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" }
+						{ "Node": "43",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" },
+						{ "Node": "53",  "Input": "value", "Name": "Upscale Views",  "Type": "Boolean" }
 					],
 					"Outputs": [
 						{ "Node": "32", "Name": "Save Mesh", "Type": "Mesh" }
@@ -986,7 +987,8 @@
 						{ "Node": "40",  "Input": "value", "Name": "Seed",  "Type": "Number" },
 						{ "Node": "41",  "Input": "value", "Name": "Steps",  "Type": "Number" },
 						{ "Node": "26",  "Input": "elevation", "Name": "Elevation",  "Type": "Number" },
-						{ "Node": "49",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" }
+						{ "Node": "49",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" },
+						{ "Node": "53",  "Input": "value", "Name": "Upscale Views",  "Type": "Boolean" }
 					],
 					"Outputs": [
 						{ "Node": "32", "Name": "Save Mesh", "Type": "Mesh" }
@@ -1036,7 +1038,8 @@
 						{ "Node": "32",  "Input": "value", "Name": "Steps",  "Type": "Number" },
 						{ "Node": "4",  "Input": "sparse_topk", "Name": "TopK Albedo",  "Type": "Number" },
 						{ "Node": "24",  "Input": "sparse_topk", "Name": "TopK PBR",  "Type": "Number" },
-						{ "Node": "40",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" }
+						{ "Node": "40",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" },
+						{ "Node": "43",  "Input": "value", "Name": "Upscale Views",  "Type": "Boolean" }
 					],
 					"Outputs": [
 						{ "Node": "12", "Name": "Save Mesh", "Type": "Mesh" }
@@ -1055,7 +1058,8 @@
 						{ "Node": "41",  "Input": "value", "Name": "Steps",  "Type": "Number" },
 						{ "Node": "26",  "Input": "elevation", "Name": "Elevation",  "Type": "Number" },
 						{ "Node": "60",  "Input": "value", "Name": "TopK",  "Type": "Number" },
-						{ "Node": "49",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" }
+						{ "Node": "49",  "Input": "value", "Name": "Upscale Image",  "Type": "Boolean" },
+						{ "Node": "61",  "Input": "value", "Name": "Upscale Views",  "Type": "Boolean" }
 					],
 					"Outputs": [
 						{ "Node": "32", "Name": "Save Mesh", "Type": "Mesh" }
@@ -1852,6 +1856,23 @@
 			],
 			"Outputs": [
 				{ "Node": "11", "Name": "Output Mesh", "Type": "Mesh" }
+			]
+		},
+		{
+			"Name": "Gen Mesh Only with Kandinsky3D",
+			"File": "setup/Gen Mesh Only with Kandinsky3D.json",
+			"Inputs": [
+				{ "Node": "1", "Input": "image",  "Name": "Source Image", "Type": "Image" },
+				{ "Node": "10",  "Input": "target_face_count",  "Name": "Target Face Number",   "Type": "Number" },
+				{ "Node": "4",  "Input": "seed",  "Name": "Seed",   "Type": "Number" },
+				{ "Node": "4",  "Input": "tokens",  "Name": "Tokens",   "Type": "Number" },
+				{ "Node": "4",  "Input": "guidance_scale",  "Name": "Guidance Scale",   "Type": "Number" },
+				{ "Node": "4",  "Input": "steps",  "Name": "Steps",   "Type": "Number" },
+				{ "Node": "4",  "Input": "coarse_steps",  "Name": "Coarse Steps",   "Type": "Number" },
+				{ "Node": "3",  "Input": "precision",  "Name": "Precision",   "Type": "String", "Enums":["auto","int8"] }
+			],
+			"Outputs": [
+				{ "Node": "5", "Name": "Save Mesh", "Type": "Mesh" }
 			]
 		}		
 	]
